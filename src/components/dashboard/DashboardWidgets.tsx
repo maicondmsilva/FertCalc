@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowDownRight, ArrowUpRight, Minus, Target } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, Minus } from 'lucide-react';
 import {
   Bar,
   BarChart,
@@ -15,7 +15,6 @@ import {
   formatCompactBRL,
   parsePricingDate,
   type CommercialRankingItem,
-  type GoalProgress,
   type StatusBreakdownItem,
 } from '../../utils/pricingDashboard';
 import { getPricingTotalSaleValue, getPricingTotalTons } from '../../utils/pricingMetrics';
@@ -116,57 +115,6 @@ export function MetricStrip({
           {item.trend}
         </div>
       ))}
-    </section>
-  );
-}
-
-export function GoalCard({ progress }: { progress: GoalProgress | null }) {
-  return (
-    <section className={`${card} flex flex-col p-5`}>
-      <h2 className="mb-4 flex items-center gap-2 text-base font-black text-stone-900">
-        <Target className="h-5 w-5 text-emerald-600" /> Sua meta do mês
-      </h2>
-      {progress ? (
-        <div className="flex flex-1 flex-col justify-center gap-4">
-          <div className="flex items-end justify-between gap-2">
-            <p className="text-4xl font-black tabular-nums text-stone-900">
-              {progress.percent === null ? '—' : `${Math.round(progress.percent)}%`}
-            </p>
-            <p className="text-right text-sm text-stone-500">
-              <span className="font-bold text-emerald-700">{tons(progress.achievedTons)}</span>
-              <br />
-              de {tons(Number(progress.goal.targetValue) || 0)}
-            </p>
-          </div>
-          <div
-            className="h-3 overflow-hidden rounded-full bg-stone-100"
-            role="progressbar"
-            aria-label="Meta atingida"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(Math.min(progress.percent ?? 0, 100))}
-          >
-            <div
-              className={`h-full rounded-full transition-all ${
-                (progress.percent ?? 0) >= 100 ? 'bg-emerald-500' : 'bg-emerald-400'
-              }`}
-              style={{ width: `${Math.min(progress.percent ?? 0, 100)}%` }}
-            />
-          </div>
-          <p className="text-xs text-stone-500">
-            {progress.percent === null
-              ? 'A meta está com valor zero.'
-              : progress.percent >= 100
-                ? 'Meta atingida. 🎉'
-                : `Faltam ${tons(Math.max(0, (Number(progress.goal.targetValue) || 0) - progress.achievedTons))} — só vendas suas, fechadas e aprovadas.`}
-          </p>
-        </div>
-      ) : (
-        <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-stone-200 bg-stone-50 p-6 text-center">
-          <Target className="mb-2 h-9 w-9 text-stone-300" />
-          <p className="text-sm text-stone-500">Nenhuma meta aprovada para este mês.</p>
-        </div>
-      )}
     </section>
   );
 }

@@ -15,6 +15,16 @@ vi.mock('../../services/db', () => ({
   getUsers: vi.fn().mockResolvedValue([]),
   createNotification: vi.fn(),
   getManagersOfUser: vi.fn().mockResolvedValue([]),
+  getRealizadoMetasRegiao: vi.fn().mockResolvedValue(new Map()),
+}));
+vi.mock('../../hooks/useMyRegions', () => ({
+  useMyRegions: () => ({
+    options: [{ id: 'r1', name: 'Norte', ativo: true }],
+    all: [{ id: 'r1', name: 'Norte', ativo: true }],
+    principalId: 'r1',
+    orgHasRegions: true,
+    loading: false,
+  }),
 }));
 vi.mock('../../services/carregamentoService', () => ({
   getAllTransportadoras: mocks.getTransportadoras,
@@ -37,6 +47,8 @@ const goal = (over: Record<string, unknown>) => ({
   month: 11,
   year: 2026,
   status: 'Pendente',
+  regionId: 'r1',
+  regionName: 'Norte',
   ...over,
 });
 const seller = { id: 'seller', name: 'Vendedor', role: 'user', permissions: {} } as never;
@@ -46,14 +58,15 @@ beforeEach(() => {
   mocks.getTransportadoras.mockResolvedValue([{ id: 't1', nome: 'Translog', ativo: true }]);
 });
 
-describe('Metas: permissões', () => {
+describe('Metas por região: permissões', () => {
   it('vendedor exclui só a própria meta pendente e não aprova', async () => {
     mocks.getGoals.mockResolvedValue([goal({ id: 'p' }), goal({ id: 'a', status: 'Aprovada' })]);
     render(<Goals currentUser={seller} />);
     await waitFor(() =>
       expect(screen.getAllByRole('button', { name: 'Excluir meta' })).toHaveLength(1)
     );
-    expect(screen.queryByTitle('Aprovar')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Aprovar' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Nova meta da região/ })).toBeNull();
   });
 
   it('gerente com goals_edit aprova metas dos vendedores', async () => {
@@ -66,8 +79,21 @@ describe('Metas: permissões', () => {
       permissions: { goals_edit: true },
     } as never;
     render(<Goals currentUser={manager} />);
-    await waitFor(() => expect(screen.getByTitle('Aprovar')).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Aprovar' })).toBeTruthy());
     expect(screen.queryByRole('button', { name: 'Excluir meta' })).toBeNull();
+  });
+
+  it('quem criou não aprova a própria meta', async () => {
+    mocks.getGoals.mockResolvedValue([goal({ id: 'p', userId: 'mgr' })]);
+    const manager = {
+      id: 'mgr',
+      name: 'Gerente',
+      role: 'manager',
+      permissions: { goals_edit: true },
+    } as never;
+    render(<Goals currentUser={manager} />);
+    await waitFor(() => expect(screen.getByText('Norte')).toBeTruthy());
+    expect(screen.queryByRole('button', { name: 'Aprovar' })).toBeNull();
   });
 });
 

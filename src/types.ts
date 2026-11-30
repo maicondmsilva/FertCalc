@@ -657,6 +657,9 @@ export interface Goal {
   month?: number; // 1-12
   year: number;
   status: 'Pendente' | 'Aprovada' | 'Reprovada';
+  /** Meta da região (toneladas fechadas e aprovadas no mês). */
+  regionId?: string | null;
+  regionName?: string;
 }
 
 export interface Notification {

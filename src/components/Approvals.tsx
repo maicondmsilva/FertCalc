@@ -123,22 +123,22 @@ export default function Approvals({ currentUser }: ApprovalsProps) {
     let filteredGoals: Goal[] = [];
 
     const managedIds = currentUser.managedUserIds || [];
+    // Metas por região: o banco já limita às regiões do usuário; quem criou não aprova a própria.
+    const isAdminRole = currentUser.role === 'master' || currentUser.role === 'admin';
+    filteredGoals = allGoals.filter(
+      (g) =>
+        g.status === 'Pendente' &&
+        Boolean(g.regionId) &&
+        (isAdminRole || g.userId !== currentUser.id)
+    );
     if (canApproveTotal) {
       filteredPricings = fetchedPricings;
-      filteredGoals = allGoals.filter((g) => g.status === 'Pendente');
     } else if (currentUser.role === 'manager') {
       filteredPricings = fetchedPricings.filter(
         (p) => p.userId === currentUser.id || managedIds.includes(p.userId)
       );
-      filteredGoals = allGoals.filter(
-        (g) =>
-          (g.userId === currentUser.id || managedIds.includes(g.userId)) && g.status === 'Pendente'
-      );
     } else {
       filteredPricings = fetchedPricings.filter((p) => p.userId === currentUser.id);
-      filteredGoals = allGoals.filter(
-        (g) => g.userId === currentUser.id && g.status === 'Pendente'
-      );
     }
     setAllPricings(filteredPricings);
     setGoals(filteredGoals);
@@ -360,7 +360,7 @@ export default function Approvals({ currentUser }: ApprovalsProps) {
       await createNotification({
         userId: goal.userId,
         title: `Meta ${newStatus.toLowerCase()}`,
-        message: `Sua meta de ${goal.type === 'monthly' ? `Mês ${goal.month}/${goal.year}` : `Ano ${goal.year}`} foi ${newStatus.toLowerCase()}.`,
+        message: `A meta de ${goal.regionName || 'região'} (${goal.type === 'monthly' ? `mês ${goal.month}/${goal.year}` : `ano ${goal.year}`}) foi ${newStatus.toLowerCase()}.`,
         date: new Date().toISOString(),
         read: false,
         type: 'goal_approval',
@@ -772,10 +772,13 @@ export default function Approvals({ currentUser }: ApprovalsProps) {
               >
                 <div>
                   <p className="font-bold text-stone-700">
-                    {g.userName} -{' '}
+                    {g.regionName || 'Região'} —{' '}
                     {g.type === 'monthly' ? `Mês ${g.month}/${g.year}` : `Ano ${g.year}`}
                   </p>
-                  <p className="text-sm text-stone-500">Meta: {g.targetValue} toneladas</p>
+                  <p className="text-sm text-stone-500">
+                    Meta: {g.targetValue.toLocaleString('pt-BR')} toneladas · criada por{' '}
+                    {g.userName}
+                  </p>
                 </div>
                 {canApprove && (
                   <div className="flex gap-2">
