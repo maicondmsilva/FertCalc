@@ -25,6 +25,31 @@ vi.stubGlobal(
 );
 
 vi.mock('../useDashboardData', () => ({ useDashboardData: () => state.current }));
+const regiao = { id: 'r1', name: 'Goiás Norte', ativo: true };
+vi.mock('../../../hooks/useMyRegions', () => ({
+  useMyRegions: () => ({
+    options: [regiao],
+    all: [regiao],
+    principalId: 'r1',
+    orgHasRegions: true,
+    loading: false,
+  }),
+}));
+vi.mock('../../../services/db', () => ({
+  getRealizadoMetasRegiao: () => Promise.resolve(new Map([['r1', 20]])),
+}));
+vi.mock('../../../services/dashboardService', () => ({
+  getOperacaoResumo: () =>
+    Promise.resolve({
+      pedidosAbertos: 3,
+      saldoToneladas: 120,
+      carregamentosMes: 4,
+      toneladasCarregadas: 80,
+      cotacoesAguardando: 2,
+      propostasVigentes: 5,
+      propostasVencendo: 1,
+    }),
+}));
 
 import Dashboard from '../../Dashboard';
 import { toPeriodKey } from '../../../utils/pricingDashboard';
@@ -79,10 +104,13 @@ describe('Dashboard', () => {
     expect(screen.queryByText('Vendas fechadas')).toBeNull();
   });
 
-  it('com dados: indicadores, meta própria, atividades e ranking de vendedores para gestor', () => {
+  it('com dados: indicadores, meta da região, operação, comparativo e rankings para gestor', async () => {
     state.current = {
       ...state.current,
-      pricings: [pricing(), pricing({ userId: 'u9', userName: 'Equipe' })] as never,
+      pricings: [
+        pricing({ regionId: 'r1' }),
+        pricing({ userId: 'u9', userName: 'Equipe', regionId: 'r1' }),
+      ] as never,
       goals: [
         {
           id: 'g',
@@ -93,16 +121,21 @@ describe('Dashboard', () => {
           month: today.getMonth() + 1,
           year: today.getFullYear(),
           status: 'Aprovada',
+          regionId: 'r1',
         },
       ],
     };
     render(<Dashboard currentUser={manager} />);
     expect(screen.getByText('Vendas fechadas')).toBeTruthy();
-    expect(screen.getByText(/R\$\s*40\.000,00/)).toBeTruthy();
-    // Meta: só as 10 t do gestor contra 40 t (antes somava a equipe: 50%).
-    expect(screen.getByText('25%')).toBeTruthy();
+    expect(screen.getAllByText(/R\$\s*40\.000,00/).length).toBeGreaterThan(0);
+    // Meta da região: 20 t realizadas (soma do banco) contra 40 t.
+    expect(await screen.findAllByText('50%')).toBeTruthy();
+    expect(screen.getByText(/Meta da região — Goiás Norte/)).toBeTruthy();
+    expect(screen.getByText('Comparativo por região')).toBeTruthy();
+    expect(await screen.findByText('Pedidos em aberto')).toBeTruthy();
     expect(screen.getAllByText('Fazenda Boa Vista').length).toBeGreaterThan(0);
     expect(screen.getByRole('tab', { name: 'Vendedores' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Regiões' })).toBeTruthy();
   });
 
   it('vendedor não vê ranking de vendedores', () => {
@@ -131,6 +164,7 @@ describe('Dashboard', () => {
       ] as never,
     };
     render(<Dashboard currentUser={manager} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Vendedores' }));
     const first = () =>
       screen.getAllByRole('listitem').find((li) => /^1\./.test(li.textContent || ''));
     expect(first()?.textContent).toContain('Valor Alto');

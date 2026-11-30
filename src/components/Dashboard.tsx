@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
@@ -14,7 +14,6 @@ import {
   buildCommercialRanking,
   buildFormulaRanking,
   buildStatusBreakdown,
-  calculateGoalProgress,
   calculatePercentageChange,
   calculatePricingDashboardStats,
   filterPricingsByPeriod,
@@ -27,9 +26,14 @@ import {
 } from '../utils/pricingDashboard';
 import { getPricingTotalSaleValue, getPricingTotalTons } from '../utils/pricingMetrics';
 import { useDashboardData } from './dashboard/useDashboardData';
+import { useMyRegions } from '../hooks/useMyRegions';
+import RegionFilterSelect, { matchesRegionFilter } from './regions/RegionFilterSelect';
+import { getRealizadoMetasRegiao } from '../services/db';
+import { getOperacaoResumo, type OperacaoResumo } from '../services/dashboardService';
+import { comparativoPorRegiao, metaDoPainel } from '../utils/regionDashboard';
+import { OperationStrip, RegionComparison, RegionGoalCard } from './dashboard/RegionWidgets';
 import {
   DashboardSkeleton,
-  GoalCard,
   KpiCard,
   MetricStrip,
   ProfitabilityPanel,
@@ -64,16 +68,49 @@ export default function Dashboard({ currentUser }: DashboardProps) {
   const [selectedPeriod, setSelectedPeriod] = useState(() => toPeriodKey(new Date()));
   const isManagerOrAbove =
     currentUser.role === 'master' || currentUser.role === 'admin' || currentUser.role === 'manager';
+  const regioes = useMyRegions(currentUser);
+  const [regiao, setRegiao] = useState('');
+  const [realizado, setRealizado] = useState<Map<string, number>>(new Map());
+  const [operacao, setOperacao] = useState<OperacaoResumo | null>(null);
+
+  // Realizado das metas (soma da região inteira, feita no banco).
+  useEffect(() => {
+    let ativo = true;
+    const [year, month] = selectedPeriod.split('-').map(Number);
+    getRealizadoMetasRegiao(year, month)
+      .then((mapa) => ativo && setRealizado(mapa))
+      .catch(() => ativo && setRealizado(new Map()));
+    return () => {
+      ativo = false;
+    };
+  }, [selectedPeriod]);
+
+  // Faixa de Operação (pedidos, carregamentos, cotações e propostas).
+  useEffect(() => {
+    let ativo = true;
+    setOperacao(null);
+    getOperacaoResumo(selectedPeriod, (regionId) => matchesRegionFilter(regionId, regiao))
+      .then((resumo) => ativo && setOperacao(resumo))
+      .catch(() => undefined);
+    return () => {
+      ativo = false;
+    };
+  }, [selectedPeriod, regiao]);
+
+  const pricingsDaRegiao = useMemo(
+    () => pricings.filter((pricing) => matchesRegionFilter(pricing.regionId, regiao)),
+    [pricings, regiao]
+  );
 
   const view = useMemo(() => {
-    const monthPricings = filterPricingsByPeriod(pricings, selectedPeriod);
+    const monthPricings = filterPricingsByPeriod(pricingsDaRegiao, selectedPeriod);
     const stats = calculatePricingDashboardStats(monthPricings);
     const previous = calculatePricingDashboardStats(
-      filterPricingsByPeriod(pricings, getPreviousPeriod(selectedPeriod))
+      filterPricingsByPeriod(pricingsDaRegiao, getPreviousPeriod(selectedPeriod))
     );
     const branchNames = new Map(branches.map((branch) => [branch.id, branch.name]));
     const periods = new Set([toPeriodKey(new Date())]);
-    pricings.forEach((pricing) => {
+    pricingsDaRegiao.forEach((pricing) => {
       const period = getPricingPeriodKey(pricing.date);
       if (period) periods.add(period);
     });
@@ -82,11 +119,26 @@ export default function Dashboard({ currentUser }: DashboardProps) {
       stats,
       previous,
       periods: [...periods].sort().reverse(),
-      goal: calculateGoalProgress(goals, pricings, currentUser.id, selectedPeriod),
+      meta: metaDoPainel(
+        goals,
+        realizado,
+        regioes.all,
+        regiao,
+        selectedPeriod,
+        filterPricingsByPeriod(pricings, selectedPeriod),
+        currentUser.id
+      ),
+      comparativo: comparativoPorRegiao(
+        filterPricingsByPeriod(pricings, selectedPeriod),
+        regioes.all,
+        goals,
+        realizado,
+        selectedPeriod
+      ),
       status: buildStatusBreakdown(monthPricings),
       recent: getRecentActivity(monthPricings, 5),
       trend: getSixPeriodsEndingAt(selectedPeriod).map((month) => {
-        const approved = filterPricingsByPeriod(pricings, month.period).filter(
+        const approved = filterPricingsByPeriod(pricingsDaRegiao, month.period).filter(
           (pricing) => pricing.status === 'Fechada' && pricing.approvalStatus === 'Aprovada'
         );
         return {
@@ -96,6 +148,21 @@ export default function Dashboard({ currentUser }: DashboardProps) {
         };
       }),
       rankings: [
+        ...(isManagerOrAbove && regioes.all.length > 0
+          ? [
+              {
+                key: 'regions',
+                label: 'Regiões',
+                items: buildCommercialRanking(monthPricings, (pricing) => ({
+                  id: pricing.regionId || 'none',
+                  name: pricing.regionId
+                    ? regioes.all.find((region) => region.id === pricing.regionId)?.name ||
+                      'Região removida'
+                    : 'Sem região',
+                })),
+              },
+            ]
+          : []),
         ...(isManagerOrAbove
           ? [
               {
@@ -135,7 +202,18 @@ export default function Dashboard({ currentUser }: DashboardProps) {
         },
       ],
     };
-  }, [pricings, goals, branches, selectedPeriod, currentUser.id, isManagerOrAbove]);
+  }, [
+    pricings,
+    pricingsDaRegiao,
+    goals,
+    branches,
+    selectedPeriod,
+    currentUser.id,
+    isManagerOrAbove,
+    realizado,
+    regioes.all,
+    regiao,
+  ]);
 
   const { stats, previous } = view;
   const partial = isCurrentPeriod(selectedPeriod);
@@ -147,8 +225,8 @@ export default function Dashboard({ currentUser }: DashboardProps) {
           <h1 className="text-2xl font-black text-stone-900 sm:text-3xl">Meu Progresso</h1>
           <p className="text-sm text-stone-500">
             {isManagerOrAbove
-              ? 'Desempenho seu e da sua equipe, metas e rentabilidade.'
-              : 'Seu desempenho, metas e rentabilidade.'}
+              ? 'Desempenho da região, da equipe e seu — metas, operação e rentabilidade.'
+              : 'Seu desempenho e o da sua região — metas, operação e rentabilidade.'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -156,6 +234,14 @@ export default function Dashboard({ currentUser }: DashboardProps) {
             <span className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-700">
               Mês em andamento
             </span>
+          )}
+          {(regioes.all.length > 1 || (isManagerOrAbove && regioes.all.length > 0)) && (
+            <RegionFilterSelect
+              regions={regioes.all}
+              value={regiao}
+              onChange={setRegiao}
+              className="h-11 rounded-xl border border-stone-200 bg-white px-3 text-sm font-bold text-stone-700 shadow-sm"
+            />
           )}
           <label className="flex h-11 items-center gap-2 rounded-xl border border-stone-200 bg-white px-3 shadow-sm">
             <Calendar className="h-4 w-4 text-stone-400" />
@@ -273,12 +359,21 @@ export default function Dashboard({ currentUser }: DashboardProps) {
               ]}
             />
 
+            <OperationStrip resumo={operacao} />
+
             <div className="grid gap-5 lg:grid-cols-3">
-              <GoalCard progress={view.goal} />
+              <RegionGoalCard meta={view.meta} />
               <div className="lg:col-span-2">
                 <SalesTrendChart data={view.trend} />
               </div>
             </div>
+
+            {isManagerOrAbove && regioes.all.length > 0 && (
+              <RegionComparison
+                linhas={view.comparativo}
+                minhasRegioes={new Set(regioes.options.map((region) => region.id))}
+              />
+            )}
 
             <div className="grid gap-5 lg:grid-cols-2">
               <ProfitabilityPanel

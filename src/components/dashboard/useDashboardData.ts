@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Branch, Goal, PricingRecord, User } from '../../types';
-import { scopePricingsForUser } from '../../utils/pricingDashboard';
 
 export interface DashboardData {
   pricings: PricingRecord[];
@@ -32,11 +31,12 @@ export function useDashboardData(currentUser: User): DashboardData {
         ]);
         const [records, userGoals, availableBranches] = await Promise.all([
           getDashboardPricings(),
-          getGoals(currentUser.id),
+          getGoals(),
           getBranches(),
         ]);
         if (!active) return;
-        setPricings(scopePricingsForUser(records, currentUser));
+        // O banco já devolve só o que o usuário pode ver (próprias, equipe, região, ver todas).
+        setPricings(records);
         setGoals(userGoals);
         setBranches(availableBranches);
       } catch {

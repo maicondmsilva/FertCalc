@@ -133,26 +133,10 @@ export default function History({ onEdit, currentUser }: HistoryProps) {
     setPricings([]);
     setLoading(true);
     const [data, savedSettings] = await Promise.all([getPricingRecords(), getAppSettings()]);
-    // Filter by user unless master/admin/manager
-    if (currentUser.role === 'master' || currentUser.role === 'admin') {
-      setPricings(data);
-    } else if (currentUser.role === 'manager') {
-      const managedIds = currentUser.managedUserIds || [];
-      setPricings(
-        data.filter(
-          (p: PricingRecord) =>
-            p.userId === currentUser.id ||
-            p.transferToUserId === currentUser.id ||
-            managedIds.includes(p.userId)
-        )
-      );
-    } else {
-      setPricings(
-        data.filter(
-          (p: PricingRecord) => p.userId === currentUser.id || p.transferToUserId === currentUser.id
-        )
-      );
-    }
+    // O banco já devolve só o que o usuário pode ver: próprias, transferidas,
+    // equipe, região (gerente) e "ver todas as regiões". Filtrar de novo aqui
+    // escondia do gerente as precificações da região.
+    setPricings(data);
     if (savedSettings) setAppSettings(savedSettings);
     setLoading(false);
   };

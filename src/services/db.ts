@@ -1595,7 +1595,7 @@ export async function deleteSavedFormula(id: string): Promise<void> {
 // GOALS
 // ============================================================
 export async function getGoals(userId?: string): Promise<Goal[]> {
-  let query = supabase.from('goals').select('*');
+  let query = supabase.from('goals').select('*, regions(name)');
   if (userId) query = query.eq('user_id', userId);
   const { data, error } = await query.order('created_at', { ascending: false });
   if (error || !data) return emptyOnError(error, 'getGoals');
@@ -1609,6 +1609,8 @@ export async function getGoals(userId?: string): Promise<Goal[]> {
     month: d.month,
     year: d.year,
     status: d.status,
+    regionId: d.region_id ?? null,
+    regionName: (d.regions as { name?: string } | null)?.name,
   }));
 }
 
@@ -1623,9 +1625,16 @@ export async function createGoal(goal: Omit<Goal, 'id'>): Promise<Goal> {
       month: goal.month,
       year: goal.year,
       status: goal.status,
+      region_id: goal.regionId ?? null,
     })
     .select()
     .single();
+  if (error?.code === '23505') {
+    throw new Error('Já existe meta para esta região neste mês.');
+  }
+  if (error?.code === '42501') {
+    throw new Error('Você não tem permissão para criar meta nesta região.');
+  }
   if (error) throw error;
   return {
     id: data.id,
@@ -1636,6 +1645,7 @@ export async function createGoal(goal: Omit<Goal, 'id'>): Promise<Goal> {
     month: data.month,
     year: data.year,
     status: data.status,
+    regionId: data.region_id ?? null,
   };
 }
 
@@ -2028,4 +2038,22 @@ export async function deleteMgmtDiasUteis(
     .eq('ano', ano)
     .eq('mes', mes);
   if (error) throw error;
+}
+
+/** Toneladas fechadas e aprovadas por região no mês (soma feita no banco). */
+export async function getRealizadoMetasRegiao(
+  year: number,
+  month: number
+): Promise<Map<string, number>> {
+  const { data, error } = await supabase.rpc('realizado_metas_regiao', {
+    p_ano: year,
+    p_mes: month,
+  });
+  if (error) throw error;
+  return new Map(
+    ((data || []) as Array<{ region_id: string; toneladas: number | string }>).map((row) => [
+      row.region_id,
+      Number(row.toneladas) || 0,
+    ])
+  );
 }
