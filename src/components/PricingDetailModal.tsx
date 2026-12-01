@@ -65,6 +65,7 @@ import {
 import { buildGuaranteeComparisons } from '../utils/guaranteeComparison';
 import { getAuditLogs, type AuditLogEntry } from '../services/auditService';
 import { canDecidePricing, describeApprovalError } from '../utils/pricingApprovalRules';
+import { hojeLocal } from '../utils/dataLocal';
 
 interface PricingDetailModalProps {
   selectedPricing: PricingRecord;
@@ -239,7 +240,7 @@ export default function PricingDetailModal({
     setExtractedData({
       numero_pedido: '',
       barra_pedido: '',
-      data_pedido: new Date().toISOString().slice(0, 10),
+      data_pedido: hojeLocal(),
       quantidade_real: '',
       embalagem: '',
       valor_unitario_negociado: '',

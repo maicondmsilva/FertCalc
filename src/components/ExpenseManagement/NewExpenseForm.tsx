@@ -8,6 +8,7 @@ import {
 import { User } from '../../types';
 import { Save, X } from 'lucide-react';
 import { getCardsByUser } from '../../services/cardService';
+import { hojeLocal } from '../../utils/dataLocal';
 
 interface NewExpenseFormProps {
   currentUser: User;
@@ -28,7 +29,7 @@ export default function NewExpenseForm({
 }: NewExpenseFormProps) {
   const [description, setDescription] = useState(initialData?.description || '');
   const [amount, setAmount] = useState(initialData ? String(initialData.amount) : '');
-  const [date, setDate] = useState(initialData?.date || new Date().toISOString().split('T')[0]);
+  const [date, setDate] = useState(initialData?.date || hojeLocal());
   const [categoryId, setCategoryId] = useState(initialData?.categoryId || '');
   const [cards, setCards] = useState<CreditCard[]>([]);
   const [cardId, setCardId] = useState(initialData?.cardId || '');

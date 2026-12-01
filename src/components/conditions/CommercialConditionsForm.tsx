@@ -7,6 +7,7 @@ import type { CotacaoSolicitada } from '../../types/carregamento';
 import { getMinhasCotacoesDisponiveis } from '../../services/cotacaoSolicitadaService';
 import { quoteValidity } from '../../utils/quoteValidity';
 import { closeModalOnBackdrop } from '../../utils/modalUtils';
+import { hojeLocal } from '../../utils/dataLocal';
 
 export type ConditionsFactors = Partial<PricingFactors>;
 export type ConditionsChange = (
@@ -329,8 +330,7 @@ export default function CommercialConditionsForm({
               onChange={(value) => {
                 set('paymentCondition', value);
                 if (value === 'ddf') {
-                  const loadingDate =
-                    factors.dataCarregamento || new Date().toISOString().split('T')[0];
+                  const loadingDate = factors.dataCarregamento || hojeLocal();
                   const days = factors.ddfDias || 30;
                   set('dataCarregamento', loadingDate);
                   set('ddfDias', days);

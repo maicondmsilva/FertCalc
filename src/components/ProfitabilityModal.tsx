@@ -6,6 +6,7 @@ import { saveProfitabilityToCalc, getPricingRecords } from '../services/db';
 import { useToast } from './Toast';
 import { closeModalOnBackdrop } from '../utils/modalUtils';
 import { useModalBackNavigation } from '../hooks/useModalBackNavigation';
+import { hojeLocal } from '../utils/dataLocal';
 import {
   convertPricingMoneyToBRL,
   formatPricingMoney,
@@ -402,7 +403,7 @@ export default function ProfitabilityModal({
                     const condition = e.target.value as 'vencimento' | 'ddf';
                     setPaymentCondition(condition);
                     if (condition === 'ddf') {
-                      const baseDate = loadingDate || new Date().toISOString().split('T')[0];
+                      const baseDate = loadingDate || hojeLocal();
                       setLoadingDate(baseDate);
                       setDueDate(addDaysToDate(baseDate, ddfDays));
                     }
