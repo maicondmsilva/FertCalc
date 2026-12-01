@@ -4,7 +4,8 @@ import { RefreshCw, X, MapPin } from 'lucide-react';
 import { Carregamento, Filial, Transportadora } from '../../types/carregamento';
 import { getCarregamentosCalendario } from '../../services/carregamentoService';
 import { subscribeToOrderLoadingChanges } from '../../services/orderLoadingSubscription';
-import { STATUS_LABEL, StatusBadge, fmtCarregamentoNum, fmtDate } from './shared';
+import { STATUS_LABEL, StatusBadge, fmtBRL, fmtCarregamentoNum, fmtDate } from './shared';
+import { clienteDaCarga, destinoDaCarga } from '../../utils/carregamentoReport';
 
 export function CalendarioCarregamentos({ currentUser }: { currentUser: User }) {
   const now = new Date();
@@ -175,9 +176,22 @@ export function CalendarioCarregamentos({ currentUser }: { currentUser: User }) 
                           key={e.id}
                           onClick={() => setSelected(e)}
                           className={`w-full text-left text-[9px] font-bold ${dotColor} text-white rounded px-1 py-0.5 truncate`}
-                          title={`${fmtCarregamentoNum(e)} — ${STATUS_LABEL[e.status]}`}
+                          title={[
+                            fmtCarregamentoNum(e),
+                            STATUS_LABEL[e.status],
+                            clienteDaCarga(e),
+                            destinoDaCarga(e),
+                            e.transportadora?.nome,
+                          ]
+                            .filter(Boolean)
+                            .join(' — ')}
                         >
                           {fmtCarregamentoNum(e)}
+                          {clienteDaCarga(e) && (
+                            <span className="block truncate font-medium opacity-90">
+                              {clienteDaCarga(e)}
+                            </span>
+                          )}
                         </button>
                       );
                     })}
@@ -209,6 +223,26 @@ export function CalendarioCarregamentos({ currentUser }: { currentUser: User }) 
             <div>
               <p className="text-xs text-stone-400 uppercase font-bold mb-0.5">Tipo</p>
               <span className="font-bold">{selected.tipo_frete}</span>
+            </div>
+            <div>
+              <p className="text-xs text-stone-400 uppercase font-bold mb-0.5">Pedido</p>
+              <span>{selected.pedido_venda_numero || '—'}</span>
+            </div>
+            <div>
+              <p className="text-xs text-stone-400 uppercase font-bold mb-0.5">Cliente</p>
+              <span>
+                {clienteDaCarga(selected) || '—'}
+                {selected.cliente_ie && (
+                  <span className="block text-xs text-stone-500">IE {selected.cliente_ie}</span>
+                )}
+              </span>
+            </div>
+            <div className="col-span-2">
+              <p className="text-xs text-stone-400 uppercase font-bold mb-0.5">Destino</p>
+              <span>
+                {destinoDaCarga(selected) ||
+                  (selected.tipo_frete === 'FOB' ? 'Cliente retira (FOB)' : '—')}
+              </span>
             </div>
             <div>
               <p className="text-xs text-stone-400 uppercase font-bold mb-0.5">Quantidade</p>
@@ -256,7 +290,15 @@ export function CalendarioCarregamentos({ currentUser }: { currentUser: User }) 
             </div>
             <div>
               <p className="text-xs text-stone-400 uppercase font-bold mb-0.5">Transportadora</p>
-              <span>{selected.transportadora?.nome ?? '—'}</span>
+              <span>
+                {selected.transportadora?.nome ?? '—'}
+                {selected.valor_frete_unitario ? (
+                  <span className="block text-xs text-stone-500">
+                    {fmtBRL(selected.valor_frete_unitario)}/t · total{' '}
+                    {fmtBRL(selected.valor_frete ?? 0)}
+                  </span>
+                ) : null}
+              </span>
             </div>
             {selected.observacoes && (
               <div className="col-span-2">
