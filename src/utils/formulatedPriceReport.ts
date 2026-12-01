@@ -1,3 +1,4 @@
+import { baixarPlanilha } from './planilha';
 import type { PriceReportRow } from './formulatedPriceStats';
 import type { HistoricoPrecoFormulado } from '../services/historicoPrecoService';
 
@@ -8,7 +9,6 @@ export async function exportPriceReportExcel(
   rows: PriceReportRow[],
   context: { currency: 'BRL' | 'USD'; filters: string; companyName?: string }
 ): Promise<void> {
-  const XLSX = await import('xlsx');
   const money = `(${context.currency}/t)`;
   const header = [
     'Código',
@@ -25,7 +25,7 @@ export async function exportPriceReportExcel(
     `Média ${money}`,
     'Variação vs. anterior (%)',
   ];
-  const sheet = XLSX.utils.aoa_to_sheet([
+  const linhas = [
     [
       `${context.companyName ? `${context.companyName} — ` : ''}Relatório de preços dos produtos formulados`,
     ],
@@ -47,16 +47,20 @@ export async function exportPriceReportExcel(
       row.media,
       row.variacaoPercentual,
     ]),
-  ]);
-  sheet['!cols'] = [10, 34, 14, 12, 10, 16, 14, 18, 22, 14, 14, 14, 14].map((wch) => ({ wch }));
-  sheet['!merges'] = [
-    { s: { r: 0, c: 0 }, e: { r: 0, c: header.length - 1 } },
-    { s: { r: 1, c: 0 }, e: { r: 1, c: header.length - 1 } },
   ];
-  sheet['!autofilter'] = { ref: `A4:M${rows.length + 4}` };
-  const book = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(book, sheet, 'Preços');
-  XLSX.writeFile(book, `relatorio-precos-produtos-${today()}.xlsx`);
+  await baixarPlanilha(
+    [
+      {
+        nome: 'Preços',
+        linhas,
+        larguras: [10, 34, 14, 12, 10, 16, 14, 18, 22, 14, 14, 14, 14],
+        mesclarLinhas: [1, 2],
+        cabecalhoNaLinha: 4,
+        filtroNaLinha: 4,
+      },
+    ],
+    `relatorio-precos-produtos-${today()}.xlsx`
+  );
 }
 
 /** Planilha com o histórico completo de um produto. */
@@ -64,8 +68,7 @@ export async function exportProductHistoryExcel(
   productName: string,
   entries: HistoricoPrecoFormulado[]
 ): Promise<void> {
-  const XLSX = await import('xlsx');
-  const sheet = XLSX.utils.aoa_to_sheet([
+  const linhas = [
     [`Histórico de preços — ${productName}`],
     [`Emitido em ${new Date().toLocaleString('pt-BR')}`],
     [],
@@ -101,10 +104,17 @@ export async function exportProductHistoryExcel(
         entry.valor_total ?? '',
         entry.registrado_por || '',
       ]),
-  ]);
-  sheet['!cols'] = [18, 18, 18, 22, 8, 14, 14, 10, 10, 14, 20].map((wch) => ({ wch }));
-  const book = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(book, sheet, 'Histórico');
+  ];
   const safeName = productName.replace(/[^\w\d-]+/g, '-').slice(0, 40);
-  XLSX.writeFile(book, `historico-precos-${safeName}-${today()}.xlsx`);
+  await baixarPlanilha(
+    [
+      {
+        nome: 'Histórico',
+        linhas,
+        larguras: [18, 18, 18, 22, 8, 14, 14, 10, 10, 14, 20],
+        cabecalhoNaLinha: 4,
+      },
+    ],
+    `historico-precos-${safeName}-${today()}.xlsx`
+  );
 }

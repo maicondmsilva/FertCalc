@@ -121,3 +121,117 @@ export function lerValorBr(valor: string): number {
   const normalizado = limpo.includes(',') ? limpo.replace(/\./g, '').replace(',', '.') : limpo;
   return /^\d+(\.\d+)?$/.test(normalizado) ? Number(normalizado) : Number.NaN;
 }
+
+/** Viagem (execução) de uma carga, como a transportadora vê no portal. */
+export interface ViagemPortal {
+  id: string;
+  status: string;
+  placa?: string;
+  placaCarreta?: string;
+  motorista?: string;
+  quantidadeAgendada: number;
+  quantidadeCarregada: number;
+  dataAgendamento?: string;
+  dataInicio?: string;
+  dataConclusao?: string;
+}
+
+/** Carga aprovada para a transportadora (sem dados do cliente). */
+export interface CargaPortal {
+  id: string;
+  numero: string;
+  status: string;
+  tipoFrete: string;
+  total: number;
+  liberado: number;
+  carregado: number;
+  cancelado: number;
+  dataPrevista?: string;
+  dataReal?: string;
+  fretePorTonelada: number;
+  produto?: string;
+  origem: string;
+  destino: string;
+  mapa?: string;
+  viagens: ViagemPortal[];
+}
+
+export async function listarCargasPortal(): Promise<CargaPortal[]> {
+  const { data, error } = await supabase.rpc('get_portal_transportadora_cargas');
+  if (error) throw error;
+  return ((data ?? []) as Record<string, unknown>[]).map((item) => {
+    const cidadeDestino = [texto(item.destino_cidade), texto(item.destino_estado)]
+      .filter(Boolean)
+      .join('/');
+    const cidadeOrigem = [texto(item.cidade_origem), texto(item.estado_origem)]
+      .filter(Boolean)
+      .join('/');
+    return {
+      id: item.id as string,
+      numero: (item.numero_carregamento as string) || '',
+      status: (item.status as string) || '',
+      tipoFrete: (item.tipo_frete as string) || '',
+      total: Number(item.quantidade_total ?? 0),
+      liberado: Number(item.quantidade_liberada ?? 0),
+      carregado: Number(item.quantidade_carregada ?? 0),
+      cancelado: Number(item.quantidade_cancelada ?? 0),
+      dataPrevista: texto(item.data_prevista_carregamento),
+      dataReal: texto(item.data_real_carregamento),
+      fretePorTonelada: Number(item.valor_frete_unitario ?? 0),
+      produto: texto(item.produto),
+      origem: [texto(item.local_carregamento), cidadeOrigem].filter(Boolean).join(' — '),
+      destino: [texto(item.destino_fazenda), texto(item.destino_endereco), cidadeDestino]
+        .filter(Boolean)
+        .join(' — '),
+      mapa: texto(item.destino_mapa),
+      viagens: ((item.execucoes as Record<string, unknown>[] | null) ?? []).map((v) => ({
+        id: v.id as string,
+        status: (v.status as string) || '',
+        placa: texto(v.placa),
+        placaCarreta: texto(v.placa_carreta),
+        motorista: texto(v.motorista),
+        quantidadeAgendada: Number(v.quantidade_agendada ?? 0),
+        quantidadeCarregada: Number(v.quantidade_carregada ?? 0),
+        dataAgendamento: texto(v.data_agendamento),
+        dataInicio: texto(v.data_inicio),
+        dataConclusao: texto(v.data_conclusao),
+      })),
+    };
+  });
+}
+
+/** Quanto falta de uma carga: carregado, liberado ainda por carregar e o que aguarda liberação. */
+export function progressoCarga(carga: CargaPortal) {
+  const total = Math.max(0, carga.total - carga.cancelado);
+  const carregado = Math.min(carga.carregado, total);
+  const liberadoACarregar = Math.max(0, Math.min(carga.liberado, total) - carregado);
+  const aguardando = Math.max(0, total - carregado - liberadoACarregar);
+  const falta = Math.max(0, total - carregado);
+  return {
+    total,
+    carregado,
+    liberadoACarregar,
+    aguardando,
+    falta,
+    freteCarregado: Math.round(carga.fretePorTonelada * carregado * 100) / 100,
+    freteAReceber: Math.round(carga.fretePorTonelada * falta * 100) / 100,
+    percentual: total > 0 ? (carregado / total) * 100 : 0,
+  };
+}
+
+/** Soma do portal: cargas em andamento, carregado, falta e frete. */
+export function resumoCargasPortal(cargas: CargaPortal[]) {
+  const andamento = cargas.filter((c) => c.status !== 'carregado');
+  const soma = (lista: CargaPortal[], campo: keyof ReturnType<typeof progressoCarga>) =>
+    lista.reduce((total, carga) => total + progressoCarga(carga)[campo], 0);
+  return {
+    emAndamento: andamento.length,
+    concluidas: cargas.length - andamento.length,
+    carregado: soma(andamento, 'carregado'),
+    total: soma(andamento, 'total'),
+    falta: soma(andamento, 'falta'),
+    liberadoACarregar: soma(andamento, 'liberadoACarregar'),
+    freteCarregado: soma(andamento, 'freteCarregado'),
+    freteAReceber: soma(andamento, 'freteAReceber'),
+  };
+}

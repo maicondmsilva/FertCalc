@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { baixarPlanilha } from '../utils/planilha';
 import { Database, FileText, Plus } from 'lucide-react';
 import type { MacroMaterial, MicroMaterial, PriceList, User } from '../types';
 import type { LocalCarregamento } from '../types/carregamento';
@@ -332,25 +333,20 @@ export default function PriceListManager({ currentUser }: PriceListManagerProps)
   const exportExcel = async () => {
     if (!draft) return;
     try {
-      const XLSX = await import('xlsx');
-      const sheet = XLSX.utils.json_to_sheet(
-        buildPriceListSheetRows(draft, draft.localId ? localName(draft.localId) : 'Sem local')
-      );
-      sheet['!cols'] = [
-        { wch: 14 },
-        { wch: 18 },
-        { wch: 7 },
-        { wch: 9 },
-        { wch: 32 },
-        { wch: 8 },
-        { wch: 13 },
-        { wch: 30 },
-        { wch: 14 },
-      ];
-      const book = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(book, sheet, 'Lista de preço');
       const safeName = draft.name.replace(/[^a-zA-Z0-9À-ÿ]+/g, '-').replace(/^-|-$/g, '');
-      XLSX.writeFile(book, `lista-precos-${safeName || 'lista'}.xlsx`);
+      await baixarPlanilha(
+        [
+          {
+            nome: 'Lista de preço',
+            objetos: buildPriceListSheetRows(
+              draft,
+              draft.localId ? localName(draft.localId) : 'Sem local'
+            ),
+            larguras: [14, 18, 7, 9, 32, 8, 13, 30, 14],
+          },
+        ],
+        `lista-precos-${safeName || 'lista'}.xlsx`
+      );
     } catch {
       showError('Não foi possível gerar a planilha.');
     }

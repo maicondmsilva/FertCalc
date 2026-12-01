@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { baixarPlanilha } from '../../utils/planilha';
 import { Ban, FileSpreadsheet, FileText, GitBranch, RefreshCw, Search } from 'lucide-react';
 import {
   getCancelamentosRelatorio,
@@ -133,15 +134,15 @@ export function CancelamentosReportView({ mode, onOpenPedido }: CancelamentosRep
   const exportExcel = async () => {
     setExporting('excel');
     try {
-      const XLSX = await import('xlsx');
-      const sheet = XLSX.utils.json_to_sheet(buildCancelamentosSheetRows(groups, mode, groupBy));
-      const book = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(
-        book,
-        sheet,
-        mode === 'canc_substitui' ? 'Canc-Substitui' : 'Saldos cancelados'
+      await baixarPlanilha(
+        [
+          {
+            nome: mode === 'canc_substitui' ? 'Canc-Substitui' : 'Saldos cancelados',
+            objetos: buildCancelamentosSheetRows(groups, mode, groupBy),
+          },
+        ],
+        `relatorio-${fileBase}.xlsx`
       );
-      XLSX.writeFile(book, `relatorio-${fileBase}.xlsx`);
     } catch {
       showError('Não foi possível gerar a planilha.');
     } finally {

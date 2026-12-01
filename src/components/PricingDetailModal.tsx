@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { baixarPlanilha } from '../utils/planilha';
 import { permissoesPedido } from './pedidosVenda/pedidosVendaModel';
 import {
   PricingRecord,
@@ -694,7 +695,6 @@ export default function PricingDetailModal({
   const exportToExcel = async (pricing: PricingRecord) => {
     setExporting('excel');
     try {
-      const XLSX = await import('xlsx');
       const calcs =
         pricing.calculations && pricing.calculations.length > 0 ? pricing.calculations : [pricing];
 
@@ -739,11 +739,8 @@ export default function PricingDetailModal({
         );
       });
 
-      const ws = XLSX.utils.aoa_to_sheet(wsData);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'Precificação');
-      XLSX.writeFile(
-        wb,
+      await baixarPlanilha(
+        [{ nome: 'Precificação', linhas: wsData }],
         `Precificacao_${pricing.factors?.client?.name || 'Sem_Nome'}_${pricing.formattedCod}.xlsx`
       );
     } catch {

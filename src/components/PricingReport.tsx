@@ -1,4 +1,5 @@
 import { drawCompanyLogo } from '../utils/pdfBranding';
+import { baixarPlanilha } from '../utils/planilha';
 import React, { useState, useEffect } from 'react';
 import { getCompanyDisplayName } from '../utils/companyBranding';
 import { PricingRecord, User, AppSettings, Branch } from '../types';
@@ -302,7 +303,6 @@ export default function PricingReport({ currentUser }: PricingReportProps) {
   const exportToExcel = async () => {
     setExporting('excel');
     try {
-      const XLSX = await import('xlsx');
       const wsData = [
         ['RELATÓRIO DE PRECIFICAÇÃO', appSettings.companyName || ''],
         ['Gerado em', new Date().toLocaleString('pt-BR'), 'Por', currentUser.name],
@@ -362,10 +362,10 @@ export default function PricingReport({ currentUser }: PricingReportProps) {
           formatPricingGuaranteeAuthorizationAudit(p),
         ]),
       ];
-      const ws = XLSX.utils.aoa_to_sheet(wsData);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'Precificações');
-      XLSX.writeFile(wb, `Relatorio_Precificacao_${new Date().getTime()}.xlsx`);
+      await baixarPlanilha(
+        [{ nome: 'Precificações', linhas: wsData }],
+        `Relatorio_Precificacao_${new Date().getTime()}.xlsx`
+      );
     } finally {
       setExporting(null);
     }
