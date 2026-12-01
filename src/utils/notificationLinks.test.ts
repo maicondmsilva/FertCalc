@@ -14,6 +14,15 @@ describe('notificationTarget', () => {
     );
   });
 
+  it('resposta da transportadora abre a comparação das propostas', () => {
+    expect(
+      notificationTarget({
+        action_url: '/carregamento_visao_geral',
+        type: 'COTACAO_FRETE_RESPOSTA',
+      })
+    ).toBe('/carregamento_cotacoes');
+  });
+
   it('proposta aceita abre a aba Propostas na proposta', () => {
     expect(
       notificationTarget({ type: 'PROPOSTA_ACEITA', action_url: '/saved_formulas', data_id: id })

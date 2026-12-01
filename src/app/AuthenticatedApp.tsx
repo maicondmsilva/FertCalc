@@ -38,7 +38,7 @@ function InternalAuthenticatedApp({
     markAllRead,
     clearAll,
   } = useNotifications(currentUser.id);
-  const { appSettings, pendingExpenseCount, checkedExpenseCount } = useAppData(
+  const { appSettings, pendingExpenseCount, checkedExpenseCount, carregamentoBadges } = useAppData(
     activeModule,
     currentUser.id
   );
@@ -53,8 +53,11 @@ function InternalAuthenticatedApp({
       getNavigationItems(activeModule, hasPermission, {
         pendingExpenses: pendingExpenseCount,
         checkedExpenses: checkedExpenseCount,
+        carregamentoLiberacao: carregamentoBadges.liberacao,
+        cotacoesVendedores: carregamentoBadges.cotacoesVendedores,
+        cotacoesTransportadoras: carregamentoBadges.cotacoesTransportadoras,
       }),
-    [activeModule, checkedExpenseCount, hasPermission, pendingExpenseCount]
+    [activeModule, carregamentoBadges, checkedExpenseCount, hasPermission, pendingExpenseCount]
   );
   const handleSelectModule = useCallback(
     (moduleId: string) => {

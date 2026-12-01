@@ -4,6 +4,7 @@ import type { AppSettings } from '../types';
 import { getAppSettings } from '../services/db';
 import { APP_SETTINGS_UPDATED_EVENT } from '../utils/appSettingsEvents';
 import { getCheckedCount, getPendingCount } from '../services/expenseService';
+import { getContadoresCarregamento } from '../services/carregamentoService';
 
 const DEFAULT_APP_SETTINGS: AppSettings = {
   companyName: 'FertCalc Pro',
@@ -14,6 +15,11 @@ export function useAppData(activeModule: ActiveModule, currentUserId?: string) {
   const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
   const [pendingExpenseCount, setPendingExpenseCount] = useState(0);
   const [checkedExpenseCount, setCheckedExpenseCount] = useState(0);
+  const [carregamentoBadges, setCarregamentoBadges] = useState({
+    liberacao: 0,
+    cotacoesVendedores: 0,
+    cotacoesTransportadoras: 0,
+  });
 
   useEffect(() => {
     let active = true;
@@ -51,8 +57,26 @@ export function useAppData(activeModule: ActiveModule, currentUserId?: string) {
     };
   }, [activeModule, currentUserId]);
 
+  useEffect(() => {
+    if (activeModule !== 'carregamento' || !currentUserId) return;
+    let active = true;
+    const carregar = () =>
+      getContadoresCarregamento()
+        .then((contadores) => {
+          if (active) setCarregamentoBadges(contadores);
+        })
+        .catch(() => undefined);
+    void carregar();
+    const timer = setInterval(carregar, 60_000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [activeModule, currentUserId]);
+
   return {
     appSettings,
+    carregamentoBadges,
     pendingExpenseCount,
     checkedExpenseCount,
   };

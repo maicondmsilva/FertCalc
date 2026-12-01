@@ -1,39 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import Pagination from '../ui/Pagination';
 import { User, PedidoVenda, Client } from '../../types';
-import {
-  Truck,
-  Package,
-  BarChart3,
-  CheckCircle,
-  AlertTriangle,
-  RefreshCw,
-  X,
-  Clock,
-  MapPin,
-  Pencil,
-  Trash2,
-  History,
-  Search,
-} from 'lucide-react';
-import {
-  Carregamento,
-  Filial,
-  Transportadora,
-  KPICarregamento,
-  AlertaCarregamento,
-  StatusCarregamento,
-} from '../../types/carregamento';
-import AcompanhamentoOperacional from './AcompanhamentoOperacional';
+import { Package, RefreshCw, X, MapPin, Pencil, Trash2, History, Search } from 'lucide-react';
+import { Carregamento, StatusCarregamento } from '../../types/carregamento';
 import RegionFilterSelect, { matchesRegionFilter } from '../regions/RegionFilterSelect';
 import { useMyRegions } from '../../hooks/useMyRegions';
-import {
-  StatusBadge,
-  canEditDeleteCarregamento,
-  fmtBRL,
-  fmtCarregamentoNum,
-  fmtDate,
-} from './shared';
+import { StatusBadge, canEditDeleteCarregamento, fmtCarregamentoNum, fmtDate } from './shared';
 
 export interface TabelaCarregamentosProps {
   carregamentos: Carregamento[];
@@ -347,7 +319,6 @@ const ETAPAS: Array<{ id: EtapaCarregamento; label: string; status: StatusCarreg
 
 export function VisaoGeral({
   carregamentos,
-  kpi,
   loading,
   onAction,
   currentUser,
@@ -359,11 +330,8 @@ export function VisaoGeral({
   canAceitar,
   clients = [],
   pedidos = [],
-  alertas = [],
-  onMarcarAlertaLido,
 }: {
   carregamentos: Carregamento[];
-  kpi: KPICarregamento;
   loading: boolean;
   onAction: (c: Carregamento, action: string) => void;
   currentUser?: User;
@@ -375,11 +343,13 @@ export function VisaoGeral({
   canAceitar?: boolean;
   clients?: Client[];
   pedidos?: PedidoVenda[];
-  alertas?: AlertaCarregamento[];
-  onMarcarAlertaLido?: (alerta: AlertaCarregamento) => void;
 }) {
   // Uma lista só, separada por etapa, com busca e paginação.
-  const [etapa, setEtapa] = useState<EtapaCarregamento>('pendentes');
+  // O Painel abre a lista já na etapa clicada (?etapa=...).
+  const [etapa, setEtapa] = useState<EtapaCarregamento>(() => {
+    const pedida = new URLSearchParams(globalThis.location?.search ?? '').get('etapa');
+    return ETAPAS.some((item) => item.id === pedida) ? (pedida as EtapaCarregamento) : 'pendentes';
+  });
   const [busca, setBusca] = useState('');
   // Região: filtro e nome na busca (o acesso continua por filial).
   const { all: regioes } = useMyRegions(currentUser);
@@ -429,61 +399,6 @@ export function VisaoGeral({
 
   return (
     <div className="space-y-6">
-      <AcompanhamentoOperacional
-        carregamentos={carregamentos}
-        alertas={alertas}
-        onAbrirExecucoes={(carregamento) => onAction(carregamento, 'execucoes')}
-        onMarcarAlertaLido={(alerta) => onMarcarAlertaLido?.(alerta)}
-      />
-
-      {/* KPIs */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {[
-          {
-            label: 'Aguardando Cotação',
-            value: kpi.aguardando_cotacao,
-            icon: Clock,
-            color: 'bg-yellow-50 border-yellow-200 text-yellow-700',
-            iconColor: 'text-yellow-500',
-          },
-          {
-            label: 'Em Carregamento',
-            value: kpi.em_carregamento,
-            icon: Truck,
-            color: 'bg-purple-50 border-purple-200 text-purple-700',
-            iconColor: 'text-purple-500',
-          },
-          {
-            label: 'Carregados Hoje',
-            value: kpi.carregados_hoje,
-            icon: CheckCircle,
-            color: 'bg-emerald-50 border-emerald-200 text-emerald-700',
-            iconColor: 'text-emerald-500',
-          },
-          {
-            label: 'Valor Frete (Mês)',
-            value: fmtBRL(kpi.valor_frete_mes),
-            icon: BarChart3,
-            color: 'bg-blue-50 border-blue-200 text-blue-700',
-            iconColor: 'text-blue-500',
-          },
-        ].map((kpiItem) => {
-          const Icon = kpiItem.icon;
-          return (
-            <div
-              key={kpiItem.label}
-              className={`flex items-center gap-4 rounded-2xl border bg-white p-4 shadow-sm ${kpiItem.color}`}
-            >
-              <Icon className={`w-8 h-8 flex-shrink-0 ${kpiItem.iconColor}`} />
-              <div>
-                <p className="text-2xl font-black">{kpiItem.value}</p>
-                <p className="text-xs font-semibold opacity-70 mt-0.5">{kpiItem.label}</p>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
       {/* Carregamentos por etapa */}
       <div className="rounded-2xl border border-stone-200 bg-white shadow-sm">
         <div className="space-y-3 border-b border-stone-100 p-4">

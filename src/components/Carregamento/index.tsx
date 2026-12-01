@@ -1,13 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { PedidoVenda, Client } from '../../types';
 import { Truck, AlertTriangle, RefreshCw, Plus, History } from 'lucide-react';
-import {
-  Carregamento,
-  Filial,
-  Transportadora,
-  KPICarregamento,
-  AlertaCarregamento,
-} from '../../types/carregamento';
+import { Carregamento, Filial, Transportadora, AlertaCarregamento } from '../../types/carregamento';
 import {
   getCarregamentos,
   createCarregamento,
@@ -19,7 +13,6 @@ import {
   createCotacao,
   aprovarCotacaoFrete,
   liberarCarregamento,
-  getKPICarregamento,
   getAlertasCarregamento,
   marcarAlertaLido,
   getCarregamentosLogistica,
@@ -51,6 +44,8 @@ import { ModalNovoCarregamento } from './ModalNovoCarregamento';
 import { RelatoriosCarregamento } from './RelatoriosCarregamento';
 import { TransportadoraManager } from './TransportadoraManager';
 import { VisaoGeral } from './VisaoGeral';
+import { PainelCarregamento } from './PainelCarregamento';
+import { CotacoesTransportadoras } from './CotacoesTransportadoras';
 import { useMyRegions } from '../../hooks/useMyRegions';
 import {
   CarregamentoFormData,
@@ -73,12 +68,6 @@ export default function CarregamentoModule({
   const [transportadoras, setTransportadoras] = useState<Transportadora[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
   const [pedidos, setPedidos] = useState<PedidoVenda[]>([]);
-  const [kpi, setKpi] = useState<KPICarregamento>({
-    aguardando_cotacao: 0,
-    em_carregamento: 0,
-    carregados_hoje: 0,
-    valor_frete_mes: 0,
-  });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [alertas, setAlertas] = useState<AlertaCarregamento[]>([]);
@@ -149,7 +138,6 @@ export default function CarregamentoModule({
         getCarregamentosLogistica(filtroPorFiliais ?? undefined),
         getFiliais(),
         getTransportadoras(),
-        getKPICarregamento(),
         getClients(),
         getPedidosVenda(),
         getAlertasCarregamento(currentUser.id),
@@ -159,7 +147,6 @@ export default function CarregamentoModule({
         'painel de logística',
         'filiais',
         'transportadoras',
-        'indicadores',
         'clientes',
         'pedidos',
         'alertas',
@@ -172,10 +159,9 @@ export default function CarregamentoModule({
       if (results[1].status === 'fulfilled') setCarregamentosLogistica(results[1].value);
       if (results[2].status === 'fulfilled') setFiliais(results[2].value);
       if (results[3].status === 'fulfilled') setTransportadoras(results[3].value);
-      if (results[4].status === 'fulfilled') setKpi(results[4].value);
-      if (results[5].status === 'fulfilled') setClients(results[5].value);
-      if (results[6].status === 'fulfilled') setPedidos(results[6].value);
-      if (results[7].status === 'fulfilled') setAlertas(results[7].value);
+      if (results[4].status === 'fulfilled') setClients(results[4].value);
+      if (results[5].status === 'fulfilled') setPedidos(results[5].value);
+      if (results[6].status === 'fulfilled') setAlertas(results[6].value);
 
       results.forEach((result, index) => {
         if (result.status === 'rejected') {
@@ -516,14 +502,16 @@ export default function CarregamentoModule({
   };
 
   // ── Page title map ────────────────────────────────────────────────────────
-  const titles: Record<CarregamentoView, string> = {
-    visao_geral: 'Visão Geral',
-    solicitacao: 'Solicitação de Cotação',
-    liberacao: 'Liberação de Carregamento',
-    logistica: 'Painel de Logística',
-    calendario: 'Calendário de Carregamentos',
-    relatorios: 'Relatórios',
-    transportadoras: 'Transportadoras',
+  const titles: Record<CarregamentoView, [string, string]> = {
+    visao_geral: ['Painel do carregamento', 'O que precisa de atenção hoje'],
+    lista: ['Carregamentos', 'Todos os carregamentos por etapa, com busca e ações'],
+    liberacao: ['Liberação', 'Carregamentos com frete aprovado aguardando liberação'],
+    logistica: ['Logística e execução', 'Transportador, execuções e prazos dos carregamentos'],
+    calendario: ['Calendário', 'Carregamentos previstos por dia'],
+    solicitacao: ['Cotações dos vendedores', 'Pedidos de cotação de frete para a precificação'],
+    cotacoes: ['Cotações das transportadoras', 'Compare as propostas por carga e aprove'],
+    transportadoras: ['Transportadoras', 'Cadastro e logins do portal de cotações'],
+    relatorios: ['Relatórios', 'Carregamentos, transportadoras, fretes pagos e cotações'],
   };
 
   return (
@@ -533,11 +521,9 @@ export default function CarregamentoModule({
         <div>
           <h1 className="text-2xl font-black text-stone-800 flex items-center gap-2">
             <Truck className="w-7 h-7 text-amber-600" />
-            Carregamento — {titles[view]}
+            {titles[view][0]}
           </h1>
-          <p className="text-stone-500 text-sm mt-1">
-            Gestão completa do fluxo de cotação e carregamento
-          </p>
+          <p className="text-stone-500 text-sm mt-1">{titles[view][1]}</p>
         </div>
         <div className="flex items-center gap-3">
           <button
@@ -547,7 +533,7 @@ export default function CarregamentoModule({
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
-          {canCreate && view === 'visao_geral' && (
+          {canCreate && (view === 'visao_geral' || view === 'lista') && (
             <button
               onClick={() => setShowModalNovo(true)}
               className="flex items-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-sm font-bold transition-colors shadow-sm"
@@ -566,9 +552,24 @@ export default function CarregamentoModule({
         </div>
       )}
       {view === 'visao_geral' && (
+        <PainelCarregamento
+          carregamentos={carregamentos}
+          alertas={alertas}
+          loading={loading}
+          currentUser={currentUser}
+          onAction={handleAction}
+          onMarcarAlertaLido={handleMarcarAlertaLido}
+        />
+      )}
+      {view === 'cotacoes' && (
+        <CotacoesTransportadoras
+          canAprovar={canAceitarCotacao}
+          onPedirCotacao={(c) => setModalCotacao(c)}
+        />
+      )}
+      {view === 'lista' && (
         <VisaoGeral
           carregamentos={carregamentos}
-          kpi={kpi}
           loading={loading}
           onAction={handleAction}
           currentUser={currentUser}
@@ -583,8 +584,6 @@ export default function CarregamentoModule({
           canAceitar={canAceitarCarregamento}
           clients={clients}
           pedidos={pedidos}
-          alertas={alertas}
-          onMarcarAlertaLido={handleMarcarAlertaLido}
         />
       )}
       {view === 'solicitacao' && <SolicitacaoCotacaoIndependente currentUser={currentUser} />}
@@ -604,12 +603,6 @@ export default function CarregamentoModule({
           loading={loading}
           onAction={handleAction}
           canAceitar={canAceitarCarregamento}
-          currentUser={currentUser}
-          onUpdateStatus={async (_carregamentoId, newStatus) => {
-            showError(
-              `A alteração manual para "${STATUS_LABEL[newStatus]}" foi bloqueada. Use as ações de Execuções para manter volumes e histórico corretos.`
-            );
-          }}
         />
       )}
       {view === 'calendario' && <CalendarioCarregamentos currentUser={currentUser} />}

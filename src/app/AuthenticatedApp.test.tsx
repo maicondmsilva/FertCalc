@@ -62,6 +62,7 @@ describe('AuthenticatedApp', () => {
       appSettings: { companyName: 'FertCalc Pro', companyLogo: '' },
       pendingExpenseCount: 0,
       checkedExpenseCount: 0,
+      carregamentoBadges: { liberacao: 0, cotacoesVendedores: 0, cotacoesTransportadoras: 0 },
     });
 
     render(
