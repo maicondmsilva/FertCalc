@@ -9,6 +9,8 @@ import {
   CheckCircle2,
   ClipboardCheck,
   ClipboardList,
+  Handshake,
+  ListChecks,
   CreditCard,
   Database,
   FlaskConical,
@@ -95,6 +97,8 @@ registerRoutes('expenses', [
 ]);
 registerRoutes('carregamento', [
   'carregamento_visao_geral',
+  'carregamento_lista',
+  'carregamento_cotacoes',
   'carregamento_solicitacao',
   'carregamento_liberacao',
   'carregamento_logistica',
@@ -116,6 +120,9 @@ export const hasUserPermission = (user: User, permission: string): boolean => {
 interface NavigationBadgeCounts {
   pendingExpenses?: number;
   checkedExpenses?: number;
+  carregamentoLiberacao?: number;
+  cotacoesVendedores?: number;
+  cotacoesTransportadoras?: number;
 }
 
 export function getNavigationItems(
@@ -300,35 +307,37 @@ export function getNavigationItems(
       },
     ];
   } else if (activeModule === 'carregamento') {
+    // Três grupos: o dia a dia (Operação), o frete (Fretes) e os números (Análise).
     items = [
       {
-        id: 'carregamento_group',
-        label: 'Carregamento',
+        id: 'carregamento_operacao',
+        label: 'Operação',
         icon: Truck,
         permission: 'carregamento',
         type: 'parent',
         children: [
           {
             id: 'carregamento_visao_geral',
-            label: 'Visão Geral',
+            label: 'Painel',
             icon: LayoutDashboard,
             permission: 'carregamento',
           },
           {
-            id: 'carregamento_solicitacao',
-            label: 'Solicitação de Cotação',
-            icon: ClipboardList,
+            id: 'carregamento_lista',
+            label: 'Carregamentos',
+            icon: ListChecks,
             permission: 'carregamento',
           },
           {
             id: 'carregamento_liberacao',
-            label: 'Liberação de Carregamento',
+            label: 'Liberação',
             icon: CheckCircle2,
             permission: 'carregamento',
+            badge: badges.carregamentoLiberacao ?? 0,
           },
           {
             id: 'carregamento_logistica',
-            label: 'Painel de Logística',
+            label: 'Logística e execução',
             icon: Truck,
             permission: 'carregamento',
           },
@@ -338,16 +347,48 @@ export function getNavigationItems(
             icon: Calendar,
             permission: 'carregamento',
           },
+        ],
+      },
+      {
+        id: 'carregamento_fretes',
+        label: 'Fretes',
+        icon: Handshake,
+        permission: 'carregamento',
+        type: 'parent',
+        children: [
           {
-            id: 'carregamento_relatorios',
-            label: 'Relatórios',
-            icon: BarChart3,
+            id: 'carregamento_solicitacao',
+            label: 'Cotações dos vendedores',
+            icon: ClipboardList,
             permission: 'carregamento',
+            badge: badges.cotacoesVendedores ?? 0,
+          },
+          {
+            id: 'carregamento_cotacoes',
+            label: 'Cotações das transportadoras',
+            icon: Handshake,
+            permission: 'carregamento',
+            badge: badges.cotacoesTransportadoras ?? 0,
           },
           {
             id: 'carregamento_transportadoras',
             label: 'Transportadoras',
-            icon: Truck,
+            icon: Building2,
+            permission: 'carregamento',
+          },
+        ],
+      },
+      {
+        id: 'carregamento_analise',
+        label: 'Análise',
+        icon: BarChart3,
+        permission: 'carregamento',
+        type: 'parent',
+        children: [
+          {
+            id: 'carregamento_relatorios',
+            label: 'Relatórios',
+            icon: BarChart3,
             permission: 'carregamento',
           },
         ],

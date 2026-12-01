@@ -82,6 +82,8 @@ export function notificationTarget(input: NotificationLinkInput): string | null 
   if (!url) return defaultNotificationUrl(input);
   if (url === '/carregamento' || url.startsWith('/carregamento?'))
     return '/carregamento_visao_geral';
+  // Resposta da transportadora: abre a comparação das propostas.
+  if (input.type === 'COTACAO_FRETE_RESPOSTA') return '/carregamento_cotacoes';
   const calculator = /^\/calculator\?id=([0-9a-f-]{36})/i.exec(url);
   if (calculator) return `/history?pricing=${calculator[1]}`;
   if (url === '/saved_formulas' && input.type?.startsWith('PROPOSTA_')) {

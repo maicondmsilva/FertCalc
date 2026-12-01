@@ -51,6 +51,8 @@ export function canEditDeleteCarregamento(
 // ─── Sub-view type ─────────────────────────────────────────────────────────────
 export type CarregamentoView =
   | 'visao_geral'
+  | 'lista'
+  | 'cotacoes'
   | 'solicitacao'
   | 'liberacao'
   | 'logistica'

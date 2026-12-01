@@ -1728,16 +1728,47 @@ export default function SolicitacaoCotacao({ currentUser }: SolicitacaoCotacaoPr
     }
   };
 
+  // Uma visão por vez, em abas (antes as três ficavam empilhadas).
+  const abasDisponiveis = [
+    canTratar && { id: 'responder' as const, label: 'A responder (logística)' },
+    canSolicitar && { id: 'minhas' as const, label: 'Minhas solicitações' },
+    canAprovar && { id: 'historico' as const, label: 'Histórico' },
+  ].filter(Boolean) as Array<{ id: 'responder' | 'minhas' | 'historico'; label: string }>;
+  const [aba, setAba] = useState<'responder' | 'minhas' | 'historico' | ''>('');
+  const abaAtual = abasDisponiveis.some((item) => item.id === aba)
+    ? aba
+    : (abasDisponiveis[0]?.id ?? '');
+
   // ─────────────────────────────────────────────────────────────
   //  Render
   // ─────────────────────────────────────────────────────────────
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
+      {abasDisponiveis.length > 1 && (
+        <div role="tablist" aria-label="Cotações dos vendedores" className="flex flex-wrap gap-2">
+          {abasDisponiveis.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={abaAtual === item.id}
+              onClick={() => setAba(item.id)}
+              className={`rounded-full border px-4 py-2 text-sm font-bold ${
+                abaAtual === item.id
+                  ? 'border-stone-900 bg-stone-900 text-white'
+                  : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-50'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
       {/* ══════════════════════════════════════════════════════
           VISÃO A — Vendedor
       ══════════════════════════════════════════════════════ */}
-      {canSolicitar && (
+      {canSolicitar && abaAtual === 'minhas' && (
         <div className="space-y-4">
           {/* Header */}
           <div className="flex items-center justify-between">
@@ -2218,7 +2249,7 @@ export default function SolicitacaoCotacao({ currentUser }: SolicitacaoCotacaoPr
       {/* ══════════════════════════════════════════════════════
           VISÃO B — Responsável
       ══════════════════════════════════════════════════════ */}
-      {canTratar && (
+      {canTratar && abaAtual === 'responder' && (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <div>
@@ -2371,7 +2402,7 @@ export default function SolicitacaoCotacao({ currentUser }: SolicitacaoCotacaoPr
       {/* ══════════════════════════════════════════════════════
           VISÃO C — Histórico / Finalizadas (canAprovar)
       ══════════════════════════════════════════════════════ */}
-      {canAprovar && (
+      {canAprovar && abaAtual === 'historico' && (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <div>

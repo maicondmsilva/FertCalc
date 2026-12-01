@@ -211,6 +211,8 @@ function AppContentRoute({
   if (activeModule === 'carregamento' && hasPermission('carregamento')) {
     const views = {
       carregamento_visao_geral: 'visao_geral',
+      carregamento_lista: 'lista',
+      carregamento_cotacoes: 'cotacoes',
       carregamento_solicitacao: 'solicitacao',
       carregamento_liberacao: 'liberacao',
       carregamento_logistica: 'logistica',

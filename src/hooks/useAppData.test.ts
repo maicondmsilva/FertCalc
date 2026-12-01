@@ -5,6 +5,13 @@ import { getCheckedCount, getPendingCount } from '../services/expenseService';
 import { useAppData } from './useAppData';
 
 vi.mock('../services/db', () => ({ getAppSettings: vi.fn() }));
+vi.mock('../services/carregamentoService', () => ({
+  getContadoresCarregamento: vi.fn().mockResolvedValue({
+    liberacao: 2,
+    cotacoesVendedores: 1,
+    cotacoesTransportadoras: 3,
+  }),
+}));
 vi.mock('../services/expenseService', () => ({
   getPendingCount: vi.fn(),
   getCheckedCount: vi.fn(),

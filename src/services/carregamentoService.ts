@@ -223,13 +223,7 @@ export async function getCarregamentos(
       transportadoras!carregamentos_transportadora_id_fkey(*),
       locais_carregamento(*),
       regions(name),
-      pedidos_venda!carregamentos_pedido_venda_id_fkey(
-        cliente_nome_novo,
-        produto_nome,
-        data_vencimento,
-        saldo_disponivel,
-        quantidade_real
-      )
+      ${PEDIDO_RELATORIO}
     `
     )
     .order('criado_em', { ascending: false });
@@ -244,24 +238,44 @@ export async function getCarregamentos(
   if (error) throw error;
   if (!data) throw new Error('A consulta de carregamentos nao retornou dados.');
   return data.map((d) => {
-    const pv = d.pedidos_venda as Record<string, unknown> | null;
-    const regiao = d.regions as { name?: string } | null;
+    const regiao = (d as Record<string, unknown>).regions as { name?: string } | null;
     return {
-      ...mapCarregamento(d),
+      ...mapCarregamentoRelatorio(d as Record<string, unknown>),
       regiao_nome: regiao?.name ?? undefined,
-      filial: d.branches ? mapBranchToFilial(d.branches as Record<string, unknown>) : undefined,
-      transportadora: d.transportadoras ? mapTransportadora(d.transportadoras) : undefined,
-      local_carregamento: d.locais_carregamento
-        ? mapLocalCarregamento(d.locais_carregamento as Record<string, unknown>)
-        : undefined,
-      pedido_cliente_nome: pv?.cliente_nome_novo as string | undefined,
-      pedido_produto_nome: pv?.produto_nome as string | undefined,
-      pedido_data_vencimento: pv?.data_vencimento as string | undefined,
-      pedido_saldo_disponivel:
-        pv?.saldo_disponivel != null ? Number(pv.saldo_disponivel) : undefined,
-      pedido_quantidade_real: pv?.quantidade_real != null ? Number(pv.quantidade_real) : undefined,
     };
   });
+}
+
+/** Contadores do menu do Carregamento (o que está esperando alguém). */
+export async function getContadoresCarregamento(): Promise<{
+  liberacao: number;
+  cotacoesVendedores: number;
+  cotacoesTransportadoras: number;
+}> {
+  const contar = async (consulta: PromiseLike<{ count: number | null }>) =>
+    (await consulta).count ?? 0;
+  const [liberacao, cotacoesVendedores, cotacoesTransportadoras] = await Promise.all([
+    contar(
+      supabase
+        .from('carregamentos')
+        .select('id', { count: 'exact', head: true })
+        .in('status', ['aguardando_liberacao', 'liberado_parcial'])
+    ),
+    contar(
+      supabase
+        .from('cotacoes_solicitadas')
+        .select('id', { count: 'exact', head: true })
+        .in('status', ['aguardando', 'em_analise'])
+    ),
+    contar(
+      supabase
+        .from('cotacoes_frete')
+        .select('id', { count: 'exact', head: true })
+        .eq('status', 'respondida')
+        .not('arquivada', 'is', true)
+    ),
+  ]);
+  return { liberacao, cotacoesVendedores, cotacoesTransportadoras };
 }
 
 export async function getCarregamentoById(id: string): Promise<Carregamento | null> {
