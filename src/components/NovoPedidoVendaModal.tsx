@@ -13,6 +13,7 @@ import { closeModalOnBackdrop } from '../utils/modalUtils';
 import { useToast } from './Toast';
 import PricingRegionField, { pricingRegionProblem } from './regions/PricingRegionField';
 import { defaultRegionId, useMyRegions } from '../hooks/useMyRegions';
+import { hojeLocal } from '../utils/dataLocal';
 import {
   formatDatePtBr,
   getPricingDueDate,
@@ -80,7 +81,7 @@ export default function NovoPedidoVendaModal({
   const clientInputRef = useRef<HTMLInputElement>(null);
 
   // Form fields
-  const today = new Date().toISOString().split('T')[0];
+  const today = hojeLocal();
   const [numeroPedido, setNumeroPedido] = useState('');
   const [emitente, setEmitente] = useState<number | 'custom'>(1);
   const [emitenteCustom, setEmitenteCustom] = useState('');

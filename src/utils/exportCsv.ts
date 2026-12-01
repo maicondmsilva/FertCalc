@@ -1,3 +1,4 @@
+import { hojeLocal } from './dataLocal';
 /**
  * Exporta um array de objetos como arquivo CSV compatível com Excel PT-BR (BOM UTF-8).
  */
@@ -20,7 +21,7 @@ export function exportToCSV(data: Record<string, unknown>[], filename: string): 
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `${filename}_${new Date().toISOString().slice(0, 10)}.csv`;
+  a.download = `${filename}_${hojeLocal()}.csv`;
   a.click();
   URL.revokeObjectURL(url);
 }

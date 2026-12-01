@@ -1,5 +1,6 @@
 import { emptyOnError } from './queryErrors';
 import { supabase } from './supabase';
+import { dataLocalIso, inicioDoMesLocal } from '../utils/dataLocal';
 import {
   Carregamento,
   CotacaoFrete,
@@ -510,8 +511,8 @@ export async function getHistoricoCarregamento(
 
 export async function getKPICarregamento(filialId?: string): Promise<KPICarregamento> {
   const now = new Date();
-  const today = now.toISOString().slice(0, 10);
-  const firstDayOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
+  const today = dataLocalIso(now);
+  const firstDayOfMonth = inicioDoMesLocal(now);
 
   let base = supabase
     .from('carregamentos')
@@ -695,8 +696,8 @@ export async function getCarregamentosCalendario(
   ano: number,
   filialId?: string
 ): Promise<Carregamento[]> {
-  const startDate = new Date(ano, mes - 1, 1).toISOString().slice(0, 10);
-  const endDate = new Date(ano, mes, 0).toISOString().slice(0, 10);
+  const startDate = dataLocalIso(new Date(ano, mes - 1, 1));
+  const endDate = dataLocalIso(new Date(ano, mes, 0));
 
   const selectFields = `
       *,

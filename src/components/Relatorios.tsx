@@ -12,6 +12,7 @@ import { getExpenses } from '../services/expenseService';
 import { PedidoVenda } from '../types';
 import { CreditCardExpense } from '../types/expense.types';
 import { exportToCSV } from '../utils/exportCsv';
+import { hojeLocal, inicioDoMesLocal } from '../utils/dataLocal';
 
 interface RelatoriosProps {
   currentUser: User;
@@ -35,11 +36,11 @@ const ALL_STATUSES = Object.entries(STATUS_LABELS) as [StatusCarregamento, strin
 
 function getFirstDayOfMonth() {
   const d = new Date();
-  return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10);
+  return inicioDoMesLocal(d);
 }
 
 function getTodayDate() {
-  return new Date().toISOString().slice(0, 10);
+  return hojeLocal();
 }
 
 export default function Relatorios({ currentUser }: RelatoriosProps) {

@@ -5,6 +5,7 @@ import { Carregamento } from '../../types/carregamento';
 import { TabelaCarregamentos } from './VisaoGeral';
 import { StatusBadge, fmtCarregamentoNum, fmtDate } from './shared';
 import { clienteDaCarga, destinoDaCarga } from '../../utils/carregamentoReport';
+import { dataLocalIso } from '../../utils/dataLocal';
 
 export function LiberacaoCarregamento({
   carregamentos,
@@ -72,8 +73,8 @@ type FiltroFrete = 'todos' | 'CIF' | 'FOB';
 
 /** Prazos de urgência: carga para hoje/amanhã ou vencimento do pedido em até 7 dias. */
 function urgencia(c: Carregamento, agora = new Date()): 'atrasado' | 'urgente' | null {
-  const hoje = agora.toISOString().slice(0, 10);
-  const amanha = new Date(agora.getTime() + 86_400_000).toISOString().slice(0, 10);
+  const hoje = dataLocalIso(agora);
+  const amanha = dataLocalIso(new Date(agora.getFullYear(), agora.getMonth(), agora.getDate() + 1));
   if (c.pedido_data_vencimento) {
     const venc = new Date(`${c.pedido_data_vencimento}T00:00:00`);
     if (venc < agora) return 'atrasado';

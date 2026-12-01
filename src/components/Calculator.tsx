@@ -64,6 +64,7 @@ import {
 import { isWithinGuaranteeRange, parseFormulaTarget } from '../domain/pricing-engine';
 import PricingRegionField, { pricingRegionProblem } from './regions/PricingRegionField';
 import { defaultRegionId, useMyRegions } from '../hooks/useMyRegions';
+import { hojeLocal } from '../utils/dataLocal';
 
 const formatPricingMoney = (value: number | undefined, currency: 'BRL' | 'USD' = 'BRL') =>
   Number(value || 0).toLocaleString('pt-BR', {
@@ -2259,8 +2260,7 @@ export default function Calculator({
                                     onChange={() => {
                                       updateCalculationFactors(calc.id, 'paymentCondition', 'ddf');
                                       const defaultCarregamento =
-                                        calc.factors.dataCarregamento ||
-                                        new Date().toISOString().split('T')[0];
+                                        calc.factors.dataCarregamento || hojeLocal();
                                       const defaultDias = calc.factors.ddfDias || 30;
                                       const calculated = addDaysToDate(
                                         defaultCarregamento,

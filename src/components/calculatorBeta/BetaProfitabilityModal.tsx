@@ -27,6 +27,7 @@ import {
   type ProfitabilityForm,
 } from './profitabilityModel';
 import { zeroClearingHandlers } from '../ui/NumericInput';
+import { hojeLocal } from '../../utils/dataLocal';
 
 interface BetaProfitabilityModalProps {
   calc: TargetFormula;
@@ -321,7 +322,7 @@ export default function BetaProfitabilityModal({
                   aria-checked={form.paymentCondition === value}
                   onClick={() => {
                     if (value === 'ddf') {
-                      const base = form.loadingDate || new Date().toISOString().split('T')[0];
+                      const base = form.loadingDate || hojeLocal();
                       set({
                         paymentCondition: 'ddf',
                         loadingDate: base,

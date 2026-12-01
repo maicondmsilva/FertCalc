@@ -1,3 +1,4 @@
+import { dataLocalIso } from './dataLocal';
 import { PedidoVenda, PricingRecord } from '../types';
 
 type PricingFactorsLike = Partial<
@@ -18,7 +19,7 @@ function asIsoDate(value?: string | null): string | undefined {
 
   const parsed = new Date(trimmed);
   if (Number.isNaN(parsed.getTime())) return undefined;
-  return parsed.toISOString().slice(0, 10);
+  return dataLocalIso(parsed);
 }
 
 export function formatDatePtBr(value?: string | null): string {
