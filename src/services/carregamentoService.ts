@@ -15,6 +15,8 @@ import {
   ExecucaoCarregamento,
 } from '../types/carregamento';
 
+export type CotacaoFreteRelatorio = CotacaoFrete & { carregamento?: Carregamento };
+
 // ─────────────────────────────────────────────────────────────
 //  Helpers
 // ─────────────────────────────────────────────────────────────
@@ -486,11 +488,13 @@ export async function getKPICarregamento(filialId?: string): Promise<KPICarregam
   const today = now.toISOString().slice(0, 10);
   const firstDayOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
 
-  let base = supabase.from('carregamentos').select('status, data_real_carregamento, valor_frete');
+  let base = supabase
+    .from('carregamentos')
+    .select('status, data_real_carregamento, valor_frete_unitario, quantidade_carregada');
   if (filialId) {
     base = supabase
       .from('carregamentos')
-      .select('status, data_real_carregamento, valor_frete')
+      .select('status, data_real_carregamento, valor_frete_unitario, quantidade_carregada')
       .eq('filial_id', filialId);
   }
 
@@ -511,13 +515,67 @@ export async function getKPICarregamento(filialId?: string): Promise<KPICarregam
           d.data_real_carregamento &&
           d.data_real_carregamento >= firstDayOfMonth
       )
-      .reduce((acc, d) => acc + Number(d.valor_frete ?? 0), 0),
+      .reduce(
+        (acc, d) => acc + Number(d.valor_frete_unitario ?? 0) * Number(d.quantidade_carregada ?? 0),
+        0
+      ),
   };
 }
 
 // ─────────────────────────────────────────────────────────────
 //  Relatórios
 // ─────────────────────────────────────────────────────────────
+
+const PEDIDO_RELATORIO = `pedidos_venda!carregamentos_pedido_venda_id_fkey(
+        numero_pedido,
+        cliente_nome_novo,
+        ie_nova,
+        produto_nome,
+        data_vencimento,
+        saldo_disponivel,
+        quantidade_real,
+        local_entrega,
+        endereco_entrega,
+        cidade_entrega,
+        estado_entrega,
+        clients!pedidos_venda_cliente_id_fkey(name, state_registration, fazenda)
+      )`;
+
+const COLUNA_DATA: Record<NonNullable<FiltrosRelatorioCarregamento['data_base']>, string> = {
+  criado: 'criado_em',
+  prevista: 'data_prevista_carregamento',
+  carregada: 'data_real_carregamento',
+};
+
+/** Carregamento com os dados do pedido usados nos relatórios (cliente, IE, destino). */
+function mapCarregamentoRelatorio(d: Record<string, unknown>): Carregamento {
+  const pv = d.pedidos_venda as Record<string, unknown> | null;
+  const cliente = (pv?.clients as Record<string, unknown> | null) ?? null;
+  const texto = (value: unknown) =>
+    typeof value === 'string' && value.trim() ? value.trim() : undefined;
+  return {
+    ...mapCarregamento(d),
+    filial: d.branches ? mapBranchToFilial(d.branches as Record<string, unknown>) : undefined,
+    transportadora: d.transportadoras
+      ? mapTransportadora(d.transportadoras as Record<string, unknown>)
+      : undefined,
+    local_carregamento: d.locais_carregamento
+      ? mapLocalCarregamento(d.locais_carregamento as Record<string, unknown>)
+      : undefined,
+    pedido_venda_numero: texto(d.pedido_venda_numero) ?? texto(pv?.numero_pedido),
+    cliente_nome: texto(d.cliente_nome),
+    pedido_cliente_nome: texto(pv?.cliente_nome_novo) ?? texto(cliente?.name),
+    cliente_ie: texto(pv?.ie_nova) ?? texto(cliente?.state_registration),
+    pedido_produto_nome: texto(pv?.produto_nome) ?? texto(d.produto_linha),
+    pedido_data_vencimento: pv?.data_vencimento as string | undefined,
+    pedido_saldo_disponivel: pv?.saldo_disponivel != null ? Number(pv.saldo_disponivel) : undefined,
+    pedido_quantidade_real: pv?.quantidade_real != null ? Number(pv.quantidade_real) : undefined,
+    fazenda: texto(d.fazenda) ?? texto(pv?.local_entrega) ?? texto(cliente?.fazenda),
+    endereco_entrega: texto(d.endereco_entrega) ?? texto(pv?.endereco_entrega),
+    cidade_destino: texto(pv?.cidade_entrega),
+    uf_destino: texto(pv?.estado_entrega),
+  };
+}
 
 export async function getCarregamentosRelatorio(
   filtros: FiltrosRelatorioCarregamento
@@ -530,13 +588,7 @@ export async function getCarregamentosRelatorio(
       branches(*),
       transportadoras!carregamentos_transportadora_id_fkey(*),
       locais_carregamento(*),
-      pedidos_venda!carregamentos_pedido_venda_id_fkey(
-        cliente_nome_novo,
-        produto_nome,
-        data_vencimento,
-        saldo_disponivel,
-        quantidade_real
-      )
+      ${PEDIDO_RELATORIO}
     `
     )
     .order('criado_em', { ascending: false });
@@ -546,30 +598,65 @@ export async function getCarregamentosRelatorio(
   else if (filtros.region_id) query = query.eq('region_id', filtros.region_id);
   if (filtros.tipo_frete) query = query.eq('tipo_frete', filtros.tipo_frete);
   if (filtros.status) query = query.eq('status', filtros.status);
-  if (filtros.transportadora_id) query = query.eq('transportadora_id', filtros.transportadora_id);
+  if (filtros.transportadora_ids?.length)
+    query = query.in('transportadora_id', filtros.transportadora_ids);
+  else if (filtros.transportadora_id)
+    query = query.eq('transportadora_id', filtros.transportadora_id);
   if (filtros.local_carregamento_id)
     query = query.eq('local_carregamento_id', filtros.local_carregamento_id);
-  if (filtros.data_inicio) query = query.gte('criado_em', filtros.data_inicio);
-  if (filtros.data_fim) query = query.lte('criado_em', filtros.data_fim + 'T23:59:59');
+  const coluna = COLUNA_DATA[filtros.data_base ?? 'criado'];
+  const comHora = coluna === 'criado_em';
+  if (filtros.data_inicio) query = query.gte(coluna, filtros.data_inicio);
+  if (filtros.data_fim)
+    query = query.lte(coluna, comHora ? `${filtros.data_fim}T23:59:59` : filtros.data_fim);
 
   const { data, error } = await query;
   if (error) throw error;
-  if (!data) throw new Error('A consulta do painel de logistica nao retornou dados.');
-  return data.map((d) => {
-    const pv = d.pedidos_venda as Record<string, unknown> | null;
+  if (!data) throw new Error('A consulta do relatório de carregamentos não retornou dados.');
+  return data.map((d) => mapCarregamentoRelatorio(d as Record<string, unknown>));
+}
+
+/** Cotações pedidas às transportadoras no período, com os dados da carga. */
+export async function getCotacoesFreteRelatorio(
+  filtros: FiltrosRelatorioCarregamento
+): Promise<CotacaoFreteRelatorio[]> {
+  let query = supabase
+    .from('cotacoes_frete')
+    .select(
+      `
+      *,
+      transportadoras!cotacoes_frete_transportadora_id_fkey(*),
+      carregamentos!cotacoes_frete_carregamento_id_fkey!inner(
+        *,
+        branches(*),
+        locais_carregamento(*),
+        ${PEDIDO_RELATORIO}
+      )
+    `
+    )
+    .not('arquivada', 'is', true)
+    .order('criado_em', { ascending: false });
+  if (filtros.transportadora_ids?.length)
+    query = query.in('transportadora_id', filtros.transportadora_ids);
+  if (filtros.filial_id) query = query.eq('carregamentos.filial_id', filtros.filial_id);
+  if (filtros.region_id === 'none') query = query.is('carregamentos.region_id', null);
+  else if (filtros.region_id) query = query.eq('carregamentos.region_id', filtros.region_id);
+  if (filtros.tipo_frete) query = query.eq('carregamentos.tipo_frete', filtros.tipo_frete);
+  if (filtros.data_inicio) query = query.gte('criado_em', filtros.data_inicio);
+  if (filtros.data_fim) query = query.lte('criado_em', `${filtros.data_fim}T23:59:59`);
+
+  const { data, error } = await query;
+  if (error) throw error;
+  return (data ?? []).map((d) => {
+    const row = d as Record<string, unknown>;
     return {
-      ...mapCarregamento(d),
-      filial: d.branches ? mapBranchToFilial(d.branches as Record<string, unknown>) : undefined,
-      transportadora: d.transportadoras ? mapTransportadora(d.transportadoras) : undefined,
-      local_carregamento: d.locais_carregamento
-        ? mapLocalCarregamento(d.locais_carregamento as Record<string, unknown>)
+      ...mapCotacao(row),
+      transportadora: row.transportadoras
+        ? mapTransportadora(row.transportadoras as Record<string, unknown>)
         : undefined,
-      pedido_cliente_nome: pv?.cliente_nome_novo as string | undefined,
-      pedido_produto_nome: pv?.produto_nome as string | undefined,
-      pedido_data_vencimento: pv?.data_vencimento as string | undefined,
-      pedido_saldo_disponivel:
-        pv?.saldo_disponivel != null ? Number(pv.saldo_disponivel) : undefined,
-      pedido_quantidade_real: pv?.quantidade_real != null ? Number(pv.quantidade_real) : undefined,
+      carregamento: row.carregamentos
+        ? mapCarregamentoRelatorio(row.carregamentos as Record<string, unknown>)
+        : undefined,
     };
   });
 }

@@ -19,7 +19,7 @@ export function ModalInformarTransportador({
 }: ModalInformarTransportadorProps) {
   const [transportadoraId, setTransportadoraId] = useState(carregamento.transportadora_id ?? '');
   const [valorFrete, setValorFrete] = useState(
-    carregamento.valor_frete != null ? String(carregamento.valor_frete) : ''
+    carregamento.valor_frete_unitario != null ? String(carregamento.valor_frete_unitario) : ''
   );
   const [saving, setSaving] = useState(false);
 
@@ -78,7 +78,7 @@ export function ModalInformarTransportador({
           </div>
           <div>
             <label className="block text-xs font-bold text-stone-500 uppercase mb-1">
-              Valor do Frete (R$)
+              Frete (R$ por tonelada)
             </label>
             <input
               type="number"
@@ -89,6 +89,18 @@ export function ModalInformarTransportador({
               placeholder="0,00"
               className="w-full px-3 py-2 border border-stone-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-sm"
             />
+            {Number(valorFrete) > 0 && carregamento.quantidade_total > 0 && (
+              <p className="mt-1 text-xs text-stone-500">
+                Total previsto:{' '}
+                <strong className="text-stone-800">
+                  {(Number(valorFrete) * carregamento.quantidade_total).toLocaleString('pt-BR', {
+                    style: 'currency',
+                    currency: 'BRL',
+                  })}
+                </strong>{' '}
+                ({carregamento.quantidade_total.toLocaleString('pt-BR')} t)
+              </p>
+            )}
           </div>
           <div className="flex justify-end gap-3 pt-2">
             <button

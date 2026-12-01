@@ -94,7 +94,12 @@ export async function saveAppSettings(settings: AppSettings): Promise<void> {
 // USERS
 // ============================================================
 export async function getUsers(): Promise<User[]> {
-  const { data, error } = await supabase.from('app_users').select('*').order('name');
+  // Logins do portal das transportadoras ficam fora das listas de pessoas do sistema.
+  const { data, error } = await supabase
+    .from('app_users')
+    .select('*')
+    .neq('role', 'transportadora')
+    .order('name');
   if (error || !data) return emptyOnError(error, 'getUsers');
   return data.map(mapUser);
 }

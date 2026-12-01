@@ -120,7 +120,10 @@ export default function UserManager({ currentUser }: UserManagerProps) {
     situation: 'ativos',
   });
 
-  const accessLevels = levels.length > 0 ? levels : FALLBACK_LEVELS;
+  // Logins de transportadora são criados em Carregamento › Transportadoras, não aqui.
+  const accessLevels = (levels.length > 0 ? levels : FALLBACK_LEVELS).filter(
+    (level) => level.code !== 'transportadora'
+  );
   const levelName = useCallback(
     (code: string) =>
       byCode.get(code)?.name || FALLBACK_LEVELS.find((level) => level.code === code)?.name || code,

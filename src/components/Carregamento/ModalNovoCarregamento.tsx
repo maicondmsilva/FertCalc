@@ -49,8 +49,8 @@ export function ModalNovoCarregamento({
         pedido_venda_numero: carregamentoEditando.pedido_venda_numero || '',
         precificacao_id: carregamentoEditando.pedido_precificacao_id || '',
         cliente_nome: '',
-        valor_frete: carregamentoEditando.valor_frete
-          ? String(carregamentoEditando.valor_frete)
+        valor_frete: carregamentoEditando.valor_frete_unitario
+          ? String(carregamentoEditando.valor_frete_unitario)
           : '',
         _freteAutoDetectado: false,
         _freteOrigem: undefined,
