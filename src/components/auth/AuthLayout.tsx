@@ -1,4 +1,8 @@
-import React from 'react';
+import React, { createContext, useContext } from 'react';
+import PortalAuthLayout from './PortalAuthLayout';
+
+/** Telas de acesso do portal da transportadora (/transportadora) usam outro layout. */
+export const AuthPortalContext = createContext(false);
 import { Leaf } from 'lucide-react';
 
 export function BrandMark() {
@@ -29,6 +33,14 @@ export default function AuthLayout({
   tone?: 'emerald' | 'amber';
   children: React.ReactNode;
 }) {
+  const portal = useContext(AuthPortalContext);
+  if (portal) {
+    return (
+      <PortalAuthLayout title={title} subtitle={subtitle} tone={tone}>
+        {children}
+      </PortalAuthLayout>
+    );
+  }
   return (
     <main className="relative flex min-h-[100dvh] items-center justify-center overflow-hidden bg-gradient-to-br from-emerald-950 via-emerald-900 to-emerald-700 px-5 py-10">
       <div

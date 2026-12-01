@@ -1,22 +1,64 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence } from 'framer-motion';
 import {
-  Building2,
   CalendarDays,
   CheckCircle2,
-  Clock3,
+  Factory,
   LogOut,
   MapPin,
+  Package,
   RefreshCw,
   Truck,
   XCircle,
 } from 'lucide-react';
 import type { User } from '../types';
 import {
+  STATUS_PORTAL,
+  abaDaCotacao,
+  destinoPortal,
+  lerValorBr,
   listarCotacoesPortal,
+  nomeMinhaTransportadora,
   responderCotacaoPortal,
+  type AbaPortal,
   type CotacaoPortalTransportadora,
 } from '../services/portalTransportadoraService';
 import { useToast } from './Toast';
+import { useNotifications } from '../hooks/useNotifications';
+import { NotificationBell } from './notifications/NotificationBell';
+import { NotificationPanel } from './notifications/NotificationPanel';
+import { NotificationCard } from './notifications/NotificationCard';
+
+const ABAS: Array<{ id: AbaPortal; label: string }> = [
+  { id: 'aguardando', label: 'Aguardando resposta' },
+  { id: 'respondidas', label: 'Respondidas' },
+  { id: 'aprovadas', label: 'Aprovadas' },
+  { id: 'encerradas', label: 'Recusadas / encerradas' },
+];
+
+const COR_STATUS: Record<string, string> = {
+  pendente: 'bg-amber-100 text-amber-800',
+  respondida: 'bg-emerald-100 text-emerald-800',
+  aprovada: 'bg-blue-100 text-blue-800',
+};
+
+const brl = (valor: number) =>
+  valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const dataBr = (valor?: string) =>
+  valor
+    ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(valor) ? `${valor}T12:00:00` : valor).toLocaleDateString(
+        'pt-BR'
+      )
+    : '';
+const mapaSeguro = (url?: string) => (url && /^https?:\/\//i.test(url) ? url : undefined);
+
+interface Formulario {
+  valor: string;
+  prazo: string;
+  validade: string;
+  observacoes: string;
+}
+const VAZIO: Formulario = { valor: '', prazo: '', validade: '', observacoes: '' };
 
 export default function PortalTransportadora({
   currentUser,
@@ -26,110 +68,183 @@ export default function PortalTransportadora({
   onLogout: () => void;
 }) {
   const [cotacoes, setCotacoes] = useState<CotacaoPortalTransportadora[]>([]);
+  const [empresa, setEmpresa] = useState('');
   const [loading, setLoading] = useState(true);
-  const [selected, setSelected] = useState<CotacaoPortalTransportadora | null>(null);
-  const [valor, setValor] = useState('');
-  const [prazo, setPrazo] = useState('');
-  const [validade, setValidade] = useState('');
-  const [observacoes, setObservacoes] = useState('');
-  const [saving, setSaving] = useState(false);
+  const [aba, setAba] = useState<AbaPortal>('aguardando');
+  const [formularios, setFormularios] = useState<Record<string, Formulario>>({});
+  const [salvando, setSalvando] = useState<string | null>(null);
+  const [avisosAbertos, setAvisosAbertos] = useState(false);
   const { showError, showSuccess } = useToast();
+  const {
+    notifications,
+    unreadCount,
+    activeToasts,
+    removeToast,
+    markAsRead,
+    markAllRead,
+    clearAll,
+  } = useNotifications(currentUser.id);
 
-  const load = useCallback(async () => {
+  const carregar = useCallback(async () => {
     setLoading(true);
     try {
       setCotacoes(await listarCotacoesPortal());
     } catch {
-      showError('Não foi possível carregar as cotações da transportadora.');
+      showError('Não foi possível carregar as cotações.');
     } finally {
       setLoading(false);
     }
   }, [showError]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
-  const abertas = useMemo(() => cotacoes.filter((c) => c.status === 'pendente'), [cotacoes]);
+    void carregar();
+    nomeMinhaTransportadora()
+      .then(setEmpresa)
+      .catch(() => undefined);
+  }, [carregar]);
 
-  const responder = async (aceitar: boolean) => {
-    if (!selected || saving) return;
-    const valorNumerico = Number(valor.replace(',', '.'));
-    if (aceitar && (!Number.isFinite(valorNumerico) || valorNumerico <= 0)) {
-      showError('Informe um valor de frete maior que zero.');
+  // Aviso novo de cotação: atualiza a lista.
+  const ultimoAviso = notifications[0]?.id;
+  useEffect(() => {
+    if (ultimoAviso) void carregar();
+  }, [ultimoAviso, carregar]);
+
+  const contagem = useMemo(() => {
+    const total: Record<AbaPortal, number> = {
+      aguardando: 0,
+      respondidas: 0,
+      aprovadas: 0,
+      encerradas: 0,
+    };
+    cotacoes.forEach((c) => {
+      total[abaDaCotacao(c.status)] += 1;
+    });
+    return total;
+  }, [cotacoes]);
+  const visiveis = cotacoes.filter((c) => abaDaCotacao(c.status) === aba);
+
+  const formulario = (id: string) => formularios[id] ?? VAZIO;
+  const alterar = (id: string, campo: keyof Formulario, valor: string) =>
+    setFormularios((atual) => ({ ...atual, [id]: { ...formulario(id), [campo]: valor } }));
+
+  const responder = async (cotacao: CotacaoPortalTransportadora, aceitar: boolean) => {
+    const form = formulario(cotacao.id);
+    const porTon = lerValorBr(form.valor);
+    if (aceitar && (!Number.isFinite(porTon) || porTon <= 0)) {
+      showError('Informe o frete em R$ por tonelada.');
       return;
     }
-    setSaving(true);
+    if (!aceitar && !window.confirm(`Recusar a cotação da carga ${cotacao.numero_carregamento}?`))
+      return;
+    setSalvando(cotacao.id);
     try {
-      await responderCotacaoPortal(selected.id, {
+      await responderCotacaoPortal(cotacao.id, {
         aceitar,
-        valorCotado: aceitar ? valorNumerico : undefined,
-        prazoDias: prazo ? Number(prazo) : undefined,
-        validadeCotacao: validade || undefined,
-        observacoes,
+        valorCotado: aceitar ? porTon : undefined,
+        prazoDias: form.prazo ? Number(form.prazo) : undefined,
+        validadeCotacao: form.validade || undefined,
+        observacoes: form.observacoes,
       });
-      showSuccess(aceitar ? 'Proposta enviada com sucesso.' : 'Cotação recusada.');
-      setSelected(null);
-      setValor('');
-      setPrazo('');
-      setValidade('');
-      setObservacoes('');
-      await load();
+      showSuccess(aceitar ? 'Proposta enviada.' : 'Cotação recusada.');
+      setFormularios((atual) => {
+        const { [cotacao.id]: _removido, ...resto } = atual;
+        return resto;
+      });
+      await carregar();
     } catch {
-      showError('Não foi possível registrar a resposta. A cotação pode não estar mais disponível.');
+      showError('Não foi possível enviar. A cotação pode não estar mais disponível.');
     } finally {
-      setSaving(false);
+      setSalvando(null);
     }
   };
 
+  const inputClass =
+    'mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-normal outline-none focus:ring-2 focus:ring-emerald-500';
+
   return (
     <div className="min-h-screen bg-stone-100 text-stone-900">
-      <header className="border-b border-stone-200 bg-white px-4 py-4 sm:px-8">
+      <header className="border-b border-stone-200 bg-white px-4 py-3 sm:px-8">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
+          <div className="flex min-w-0 items-center gap-3">
             <div className="rounded-xl bg-emerald-600 p-2.5 text-white">
               <Truck className="h-6 w-6" />
             </div>
-            <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-emerald-700">
-                Portal da transportadora
+            <div className="min-w-0">
+              <p className="truncate text-xs font-bold uppercase tracking-wider text-emerald-700">
+                Portal da transportadora{empresa ? ` · ${empresa}` : ''}
               </p>
-              <h1 className="font-black">Olá, {currentUser.name}</h1>
+              <h1 className="truncate font-black">Olá, {currentUser.name}</h1>
             </div>
           </div>
-          <button
-            onClick={onLogout}
-            className="flex items-center gap-2 rounded-lg border border-stone-200 px-3 py-2 text-sm font-bold hover:bg-stone-50"
-          >
-            <LogOut className="h-4 w-4" /> Sair
-          </button>
+          <div className="flex items-center gap-3">
+            <div className="relative notification-trigger">
+              <NotificationBell
+                unreadCount={unreadCount}
+                onBellClick={() => {
+                  const abrir = !avisosAbertos;
+                  setAvisosAbertos(abrir);
+                  if (abrir) markAllRead();
+                }}
+              />
+              <NotificationPanel
+                isOpen={avisosAbertos}
+                onClose={() => setAvisosAbertos(false)}
+                notifications={notifications}
+                unreadCount={unreadCount}
+                onMarkAsRead={markAsRead}
+                onClearAll={clearAll}
+                onSettings={() => setAvisosAbertos(false)}
+              />
+            </div>
+            <button
+              type="button"
+              onClick={onLogout}
+              className="flex items-center gap-2 rounded-lg border border-stone-200 px-3 py-2 text-sm font-bold hover:bg-stone-50"
+            >
+              <LogOut className="h-4 w-4" /> Sair
+            </button>
+          </div>
         </div>
       </header>
+
       <main className="mx-auto max-w-6xl p-4 sm:p-8">
-        <section className="mb-6 grid gap-4 sm:grid-cols-3">
+        <section className="grid gap-3 sm:grid-cols-3">
           <div className="rounded-2xl bg-emerald-600 p-5 text-white shadow-sm">
-            <p className="text-sm opacity-80">Aguardando resposta</p>
-            <p className="mt-2 text-3xl font-black">{abertas.length}</p>
+            <p className="text-sm opacity-85">Aguardando sua resposta</p>
+            <p className="mt-1 text-3xl font-black">{contagem.aguardando}</p>
           </div>
           <div className="rounded-2xl bg-white p-5 shadow-sm">
             <p className="text-sm text-stone-500">Respondidas</p>
-            <p className="mt-2 text-3xl font-black">
-              {cotacoes.filter((c) => c.status === 'respondida').length}
-            </p>
+            <p className="mt-1 text-3xl font-black">{contagem.respondidas}</p>
           </div>
           <div className="rounded-2xl bg-white p-5 shadow-sm">
-            <p className="text-sm text-stone-500">Total disponível</p>
-            <p className="mt-2 text-3xl font-black">{cotacoes.length}</p>
+            <p className="text-sm text-stone-500">Aprovadas para você</p>
+            <p className="mt-1 text-3xl font-black">{contagem.aprovadas}</p>
           </div>
         </section>
-        <div className="mb-4 flex items-center justify-between">
-          <div>
-            <h2 className="text-xl font-black">Cotações de frete</h2>
-            <p className="text-sm text-stone-500">
-              Veja e responda somente as solicitações destinadas à sua empresa.
-            </p>
+
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+          <div role="tablist" aria-label="Cotações" className="flex flex-wrap gap-2">
+            {ABAS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={aba === item.id}
+                onClick={() => setAba(item.id)}
+                className={`rounded-full border px-4 py-2 text-sm font-bold ${
+                  aba === item.id
+                    ? 'border-stone-900 bg-stone-900 text-white'
+                    : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-50'
+                }`}
+              >
+                {item.label} ({contagem[item.id]})
+              </button>
+            ))}
           </div>
           <button
-            onClick={() => void load()}
+            type="button"
+            onClick={() => void carregar()}
             disabled={loading}
             aria-label="Atualizar cotações"
             className="rounded-lg border border-stone-200 bg-white p-2.5"
@@ -137,159 +252,195 @@ export default function PortalTransportadora({
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
         </div>
-        {loading ? (
-          <div role="status" className="rounded-2xl bg-white p-10 text-center text-stone-500">
-            Carregando cotações...
-          </div>
-        ) : cotacoes.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-12 text-center">
-            <CheckCircle2 className="mx-auto mb-3 h-10 w-10 text-emerald-500" />
-            <p className="font-bold">Nenhuma cotação disponível</p>
-          </div>
-        ) : (
-          <div className="grid gap-4">
-            {cotacoes.map((c) => (
-              <article
-                key={c.id}
-                className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm"
-              >
-                <div className="flex flex-col justify-between gap-4 sm:flex-row">
-                  <div>
-                    <div className="mb-3 flex items-center gap-2">
+
+        <div className="mt-4 grid gap-4">
+          {loading && cotacoes.length === 0 ? (
+            <div role="status" className="rounded-2xl bg-white p-10 text-center text-stone-500">
+              Carregando cotações...
+            </div>
+          ) : visiveis.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-12 text-center">
+              <CheckCircle2 className="mx-auto mb-3 h-10 w-10 text-emerald-500" />
+              <p className="font-bold">Nenhuma cotação nesta aba</p>
+            </div>
+          ) : (
+            visiveis.map((c) => {
+              const form = formulario(c.id);
+              const porTon = lerValorBr(form.valor);
+              const total = Number.isFinite(porTon) ? porTon * c.quantidade_total : null;
+              const destino = destinoPortal(c);
+              const mapa = mapaSeguro(c.destino_mapa);
+              const origem = [
+                c.local_carregamento,
+                [c.cidade_origem, c.estado_origem].filter(Boolean).join('/'),
+              ]
+                .filter(Boolean)
+                .join(' — ');
+              return (
+                <article
+                  key={c.id}
+                  className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="rounded-full bg-stone-100 px-2.5 py-1 text-xs font-bold">
                         Carga {c.numero_carregamento}
                       </span>
                       <span
-                        className={`rounded-full px-2.5 py-1 text-xs font-bold ${c.status === 'pendente' ? 'bg-amber-100 text-amber-800' : c.status === 'respondida' ? 'bg-emerald-100 text-emerald-800' : 'bg-stone-100 text-stone-600'}`}
+                        className={`rounded-full px-2.5 py-1 text-xs font-bold ${COR_STATUS[c.status] ?? 'bg-stone-100 text-stone-600'}`}
                       >
-                        {c.status}
+                        {STATUS_PORTAL[c.status] ?? c.status}
                       </span>
                     </div>
-                    <div className="grid gap-2 text-sm sm:grid-cols-2">
-                      <span className="flex items-center gap-2">
-                        <Building2 className="h-4 w-4 text-stone-400" />
-                        {c.quantidade_total.toLocaleString('pt-BR')} ton · {c.tipo_frete}
-                      </span>
-                      <span className="flex items-center gap-2">
-                        <MapPin className="h-4 w-4 text-stone-400" />
-                        {[c.local_carregamento, c.cidade_origem, c.estado_origem]
-                          .filter(Boolean)
-                          .join(' — ') || 'Origem não informada'}
-                      </span>
-                      <span className="flex items-center gap-2">
-                        <CalendarDays className="h-4 w-4 text-stone-400" />
-                        Previsto:{' '}
-                        {c.data_prevista_carregamento
-                          ? new Date(`${c.data_prevista_carregamento}T12:00:00`).toLocaleDateString(
-                              'pt-BR'
-                            )
-                          : 'a definir'}
-                      </span>
-                      <span className="flex items-center gap-2">
-                        <Clock3 className="h-4 w-4 text-stone-400" />
-                        Solicitada em {new Date(c.criado_em).toLocaleDateString('pt-BR')}
-                      </span>
-                    </div>
-                    {c.valor_cotado != null && (
-                      <p className="mt-3 font-bold text-emerald-700">
-                        Proposta:{' '}
-                        {c.valor_cotado.toLocaleString('pt-BR', {
-                          style: 'currency',
-                          currency: 'BRL',
-                        })}
-                      </p>
-                    )}
+                    <span className="text-xs text-stone-500">
+                      Solicitada em {dataBr(c.criado_em)}
+                    </span>
                   </div>
-                  {c.status === 'pendente' && (
-                    <button
-                      onClick={() => setSelected(c)}
-                      className="self-start rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-emerald-700"
-                    >
-                      Responder cotação
-                    </button>
+                  <div className="mt-3 grid gap-x-6 gap-y-2 text-sm text-stone-700 sm:grid-cols-2">
+                    <span className="flex items-start gap-2">
+                      <Package className="mt-0.5 h-4 w-4 flex-none text-stone-400" />
+                      <span>
+                        <b>{c.quantidade_total.toLocaleString('pt-BR')} t</b>
+                        {c.produto ? ` · ${c.produto}` : ''} · {c.tipo_frete}
+                      </span>
+                    </span>
+                    <span className="flex items-start gap-2">
+                      <CalendarDays className="mt-0.5 h-4 w-4 flex-none text-stone-400" />
+                      <span>
+                        Carregamento previsto:{' '}
+                        <b>{dataBr(c.data_prevista_carregamento) || 'a definir'}</b>
+                      </span>
+                    </span>
+                    <span className="flex items-start gap-2">
+                      <Factory className="mt-0.5 h-4 w-4 flex-none text-stone-400" />
+                      <span>Origem: {origem || 'não informada'}</span>
+                    </span>
+                    <span className="flex items-start gap-2">
+                      <MapPin className="mt-0.5 h-4 w-4 flex-none text-stone-400" />
+                      <span>
+                        Destino: {destino || 'não informado'}
+                        {mapa && (
+                          <>
+                            {' · '}
+                            <a
+                              href={mapa}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="font-bold text-emerald-700 underline"
+                            >
+                              ver no mapa
+                            </a>
+                          </>
+                        )}
+                      </span>
+                    </span>
+                  </div>
+
+                  {c.status === 'pendente' ? (
+                    <>
+                      <div className="mt-4 grid gap-3 rounded-xl bg-stone-50 p-3 sm:grid-cols-4">
+                        <label className="text-xs font-bold text-stone-600">
+                          Frete (R$ por tonelada)
+                          <input
+                            value={form.valor}
+                            onChange={(e) => alterar(c.id, 'valor', e.target.value)}
+                            inputMode="decimal"
+                            placeholder="0,00"
+                            className={inputClass}
+                          />
+                        </label>
+                        <div className="text-xs font-bold text-stone-600">
+                          Total da carga
+                          <p className="mt-1 rounded-lg bg-white px-3 py-2 text-sm font-black text-stone-900 ring-1 ring-stone-200">
+                            {total !== null && total > 0 ? brl(total) : '—'}
+                          </p>
+                        </div>
+                        <label className="text-xs font-bold text-stone-600">
+                          Prazo (dias)
+                          <input
+                            value={form.prazo}
+                            onChange={(e) => alterar(c.id, 'prazo', e.target.value)}
+                            type="number"
+                            min="0"
+                            className={inputClass}
+                          />
+                        </label>
+                        <label className="text-xs font-bold text-stone-600">
+                          Validade da proposta
+                          <input
+                            value={form.validade}
+                            onChange={(e) => alterar(c.id, 'validade', e.target.value)}
+                            type="date"
+                            className={inputClass}
+                          />
+                        </label>
+                        <label className="text-xs font-bold text-stone-600 sm:col-span-4">
+                          Observações
+                          <textarea
+                            value={form.observacoes}
+                            onChange={(e) => alterar(c.id, 'observacoes', e.target.value)}
+                            maxLength={1000}
+                            rows={2}
+                            className={inputClass}
+                          />
+                        </label>
+                      </div>
+                      <div className="mt-3 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                        <button
+                          type="button"
+                          disabled={salvando !== null}
+                          onClick={() => void responder(c, false)}
+                          className="flex items-center justify-center gap-2 rounded-lg border border-red-200 px-4 py-2.5 text-sm font-bold text-red-700 hover:bg-red-50 disabled:opacity-50"
+                        >
+                          <XCircle className="h-4 w-4" /> Recusar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={salvando !== null}
+                          onClick={() => void responder(c, true)}
+                          className="flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                        >
+                          <CheckCircle2 className="h-4 w-4" />
+                          {salvando === c.id ? 'Enviando...' : 'Enviar proposta'}
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    c.valor_cotado != null && (
+                      <p className="mt-3 text-sm text-stone-600">
+                        Sua proposta:{' '}
+                        <b className="text-stone-900">
+                          {brl(c.valor_cotado)}/t · {brl(c.valor_cotado * c.quantidade_total)}
+                        </b>
+                        {c.prazo_dias != null ? ` · prazo ${c.prazo_dias} dia(s)` : ''}
+                        {c.validade_cotacao ? ` · válida até ${dataBr(c.validade_cotacao)}` : ''}
+                      </p>
+                    )
                   )}
-                </div>
-              </article>
-            ))}
-          </div>
-        )}
-      </main>
-      {selected && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget && !saving) setSelected(null);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="resposta-title"
-            className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl"
-          >
-            <h2 id="resposta-title" className="text-xl font-black">
-              Responder carga {selected.numero_carregamento}
-            </h2>
-            <div className="mt-5 grid gap-4 sm:grid-cols-2">
-              <label className="text-sm font-bold">
-                Valor do frete (R$)
-                <input
-                  value={valor}
-                  onChange={(e) => setValor(e.target.value)}
-                  inputMode="decimal"
-                  className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 font-normal"
-                  placeholder="0,00"
-                />
-              </label>
-              <label className="text-sm font-bold">
-                Prazo (dias)
-                <input
-                  value={prazo}
-                  onChange={(e) => setPrazo(e.target.value)}
-                  type="number"
-                  min="0"
-                  className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 font-normal"
-                />
-              </label>
-              <label className="text-sm font-bold sm:col-span-2">
-                Validade da proposta
-                <input
-                  value={validade}
-                  onChange={(e) => setValidade(e.target.value)}
-                  type="date"
-                  className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 font-normal"
-                />
-              </label>
-              <label className="text-sm font-bold sm:col-span-2">
-                Observações
-                <textarea
-                  value={observacoes}
-                  onChange={(e) => setObservacoes(e.target.value)}
-                  maxLength={1000}
-                  rows={3}
-                  className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 font-normal"
-                />
-              </label>
-            </div>
-            <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <button
-                disabled={saving}
-                onClick={() => void responder(false)}
-                className="flex items-center justify-center gap-2 rounded-lg border border-red-200 px-4 py-2.5 font-bold text-red-700"
-              >
-                <XCircle className="h-4 w-4" /> Recusar
-              </button>
-              <button
-                disabled={saving}
-                onClick={() => void responder(true)}
-                className="flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 font-bold text-white"
-              >
-                <CheckCircle2 className="h-4 w-4" /> {saving ? 'Enviando...' : 'Enviar proposta'}
-              </button>
-            </div>
-          </div>
+                </article>
+              );
+            })
+          )}
         </div>
-      )}
+      </main>
+
+      <div className="pointer-events-none fixed bottom-4 right-4 z-[9999] flex max-w-[calc(100vw-2rem)] flex-col gap-2">
+        <AnimatePresence>
+          {activeToasts.map((toast) => (
+            <div key={toast.id} className="pointer-events-auto">
+              <NotificationCard
+                notification={toast}
+                onClose={removeToast}
+                onOpen={(item) => {
+                  markAsRead(item.id);
+                  setAba('aguardando');
+                }}
+                autoClose={true}
+              />
+            </div>
+          ))}
+        </AnimatePresence>
+      </div>
     </div>
   );
 }

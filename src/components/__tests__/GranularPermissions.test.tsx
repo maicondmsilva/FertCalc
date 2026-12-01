@@ -31,7 +31,10 @@ vi.mock('../../services/carregamentoService', () => ({
   createTransportadora: vi.fn(),
   updateTransportadora: vi.fn(),
 }));
-vi.mock('../Carregamento/TransportadoraAccessManager', () => ({ default: () => null }));
+vi.mock('../Carregamento/LoginsPortalModal', () => ({ default: () => null }));
+vi.mock('../../services/transportadoraAccessService', () => ({
+  listarLoginsTransportadora: vi.fn().mockResolvedValue([]),
+}));
 const toast = { showSuccess: vi.fn(), showError: vi.fn() };
 vi.mock('../Toast', () => ({ useToast: () => toast }));
 
