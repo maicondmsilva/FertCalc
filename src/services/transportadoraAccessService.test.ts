@@ -16,7 +16,11 @@ import {
 } from './transportadoraAccessService';
 
 const resposta = (status: number, body: unknown) =>
-  ({ ok: status < 300, status, json: () => Promise.resolve(body) }) as unknown as Response;
+  ({
+    ok: status < 300,
+    status,
+    json: () => Promise.resolve(body),
+  }) as unknown as globalThis.Response;
 
 describe('logins do portal da transportadora', () => {
   beforeEach(() => {
