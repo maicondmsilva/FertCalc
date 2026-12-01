@@ -3,6 +3,7 @@ import { RefreshCw, Search, Send } from 'lucide-react';
 import type { Carregamento } from '../../types/carregamento';
 import {
   aprovarCotacaoFrete,
+  motivoErroAprovacao,
   getCotacoesFreteRelatorio,
   type CotacaoFreteRelatorio,
 } from '../../services/carregamentoService';
@@ -109,8 +110,8 @@ export function CotacoesTransportadoras({
       await aprovarCotacaoFrete(cotacao.id);
       showSuccess('Proposta aprovada e frete aplicado ao carregamento.');
       await carregar();
-    } catch {
-      showError('Não foi possível aprovar. Confira a validade da proposta e a situação da carga.');
+    } catch (error) {
+      showError(motivoErroAprovacao(error));
     } finally {
       setAprovando(null);
     }

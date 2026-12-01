@@ -425,6 +425,17 @@ export async function updateCotacao(
   return true;
 }
 
+/** Motivo de erro do banco para mostrar na tela (as mensagens de aprovação já vêm em português). */
+export function motivoErroAprovacao(error: unknown): string {
+  const mensagem =
+    error && typeof error === 'object' && 'message' in error
+      ? String((error as { message: unknown }).message)
+      : '';
+  return /[áéíóúãõç]|cotação|proposta|carregamento|permissão|sessão/i.test(mensagem)
+    ? mensagem
+    : 'Não foi possível aprovar a proposta. Tente novamente.';
+}
+
 export async function aprovarCotacaoFrete(cotacaoId: string): Promise<void> {
   const { error } = await supabase.rpc('aprovar_cotacao_frete', {
     p_cotacao_id: cotacaoId,

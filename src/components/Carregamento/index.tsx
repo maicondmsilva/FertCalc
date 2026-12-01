@@ -12,6 +12,7 @@ import {
   getTransportadoras,
   createCotacao,
   aprovarCotacaoFrete,
+  motivoErroAprovacao,
   liberarCarregamento,
   getAlertasCarregamento,
   marcarAlertaLido,
@@ -319,7 +320,7 @@ export default function CarregamentoModule({
       await load();
     } catch (error) {
       console.error(error);
-      showError('Não foi possível aprovar a proposta. Verifique a validade e tente novamente.');
+      showError(motivoErroAprovacao(error));
       throw error;
     }
   };
