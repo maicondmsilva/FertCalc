@@ -7,7 +7,10 @@ import {
   abaDaCotacao,
   destinoPortal,
   lerValorBr,
+  listarCargasPortal,
   listarCotacoesPortal,
+  progressoCarga,
+  resumoCargasPortal,
   responderCotacaoPortal,
 } from './portalTransportadoraService';
 
@@ -64,5 +67,59 @@ describe('portalTransportadoraService', () => {
         destino_estado: 'MG',
       } as never)
     ).toBe('Fazenda Boa Vista — Araxá/MG');
+  });
+
+  it('Minhas cargas: carregado, liberado a carregar, aguardando e frete', async () => {
+    rpc.mockResolvedValue({
+      data: [
+        {
+          id: 'c1',
+          numero_carregamento: '0142',
+          status: 'em_carregamento',
+          quantidade_total: '40',
+          quantidade_liberada: '32',
+          quantidade_carregada: '22',
+          quantidade_cancelada: '0',
+          valor_frete_unitario: '185',
+          destino_fazenda: 'Fazenda Boa Vista',
+          destino_cidade: 'Araxá',
+          destino_estado: 'MG',
+          execucoes: [
+            { id: 'e1', status: 'concluido', placa: 'ABC1D23', quantidade_carregada: 22 },
+          ],
+        },
+        {
+          id: 'c2',
+          numero_carregamento: '0130',
+          status: 'carregado',
+          quantidade_total: '30',
+          quantidade_liberada: '30',
+          quantidade_carregada: '30',
+          valor_frete_unitario: '170',
+          execucoes: [],
+        },
+      ],
+      error: null,
+    });
+    const cargas = await listarCargasPortal();
+    expect(rpc).toHaveBeenCalledWith('get_portal_transportadora_cargas');
+    expect(cargas[0].destino).toBe('Fazenda Boa Vista — Araxá/MG');
+    expect(cargas[0].viagens[0]).toMatchObject({ placa: 'ABC1D23', quantidadeCarregada: 22 });
+    expect(progressoCarga(cargas[0])).toMatchObject({
+      total: 40,
+      carregado: 22,
+      liberadoACarregar: 10,
+      aguardando: 8,
+      falta: 18,
+      freteCarregado: 4070,
+      freteAReceber: 3330,
+    });
+    expect(resumoCargasPortal(cargas)).toMatchObject({
+      emAndamento: 1,
+      concluidas: 1,
+      carregado: 22,
+      falta: 18,
+      liberadoACarregar: 10,
+    });
   });
 });

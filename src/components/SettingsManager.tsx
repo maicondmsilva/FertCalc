@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { baixarPlanilha, lerPlanilha } from '../utils/planilha';
 import {
   Activity,
   Building,
@@ -197,14 +198,13 @@ export default function SettingsManager({
   const downloadTemplate = async (kind: 'clients' | 'agents') => {
     setPreparingTemplate(kind);
     try {
-      const XLSX = await import('xlsx');
-      const sheet = XLSX.utils.json_to_sheet([
-        kind === 'clients' ? CLIENT_TEMPLATE : AGENT_TEMPLATE,
-      ]);
-      const book = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(book, sheet, kind === 'clients' ? 'Clientes' : 'Agentes');
-      XLSX.writeFile(
-        book,
+      await baixarPlanilha(
+        [
+          {
+            nome: kind === 'clients' ? 'Clientes' : 'Agentes',
+            objetos: [kind === 'clients' ? CLIENT_TEMPLATE : AGENT_TEMPLATE],
+          },
+        ],
         kind === 'clients' ? 'modelo_importacao_clientes.xlsx' : 'modelo_importacao_agentes.xlsx'
       );
     } catch {
@@ -223,11 +223,7 @@ export default function SettingsManager({
     if (!file) return;
     setImporting(kind);
     try {
-      const XLSX = await import('xlsx');
-      const workbook = XLSX.read(await file.arrayBuffer());
-      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(
-        workbook.Sheets[workbook.SheetNames[0]]
-      );
+      const rows = await lerPlanilha(await file.arrayBuffer());
       const label = kind === 'clients' ? 'clientes' : 'agentes';
       const existing = (kind === 'clients' ? await getClients() : await getAgents()).map(
         (item) => item.document
@@ -319,7 +315,7 @@ export default function SettingsManager({
           <input
             ref={inputRef}
             type="file"
-            accept=".xlsx,.xls"
+            accept=".xlsx"
             className="hidden"
             aria-label={`Planilha de ${isClients ? 'clientes' : 'agentes'}`}
             onChange={(event) => void handleImport(kind, event)}
