@@ -273,6 +273,7 @@ export default function CarregamentoModule({
           pedido_venda_numero: form.pedido_venda_numero || undefined,
           data_prevista_carregamento: form.data_prevista_carregamento || undefined,
           observacoes: form.observacoes || undefined,
+          // criar_carregamento recebe o R$/t em valor_frete; o banco grava o R$/t e calcula o total.
           valor_frete: form.valor_frete ? parseFloat(form.valor_frete) : undefined,
           status: statusInicial,
           criado_por: currentUser.id,
@@ -350,7 +351,7 @@ export default function CarregamentoModule({
       pedido_venda_numero: form.pedido_venda_numero || undefined,
       data_prevista_carregamento: form.data_prevista_carregamento || undefined,
       observacoes: form.observacoes || undefined,
-      valor_frete: form.valor_frete ? parseFloat(form.valor_frete) : undefined,
+      valor_frete_unitario: form.valor_frete ? parseFloat(form.valor_frete) : undefined,
     };
     try {
       await updateCarregamento(editandoCarregamento.id, updates);
@@ -505,7 +506,7 @@ export default function CarregamentoModule({
     try {
       await updateCarregamento(modalTransportador.id, {
         transportadora_id: transportadoraId,
-        valor_frete: valorFrete,
+        valor_frete_unitario: valorFrete,
       });
       setModalTransportador(null);
       await load();

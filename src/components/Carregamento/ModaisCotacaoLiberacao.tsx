@@ -124,7 +124,10 @@ export function ModalCotacao({
                   </div>
                   {cotacao.valor_cotado != null && (
                     <p className="mt-1 text-base font-black text-indigo-700">
-                      {fmtBRL(cotacao.valor_cotado)}
+                      {fmtBRL(cotacao.valor_cotado)}/t
+                      <span className="ml-2 text-xs font-bold text-stone-500">
+                        total {fmtBRL(cotacao.valor_cotado * carregamento.quantidade_total)}
+                      </span>
                     </p>
                   )}
                   <div className="mt-1 flex gap-3 text-stone-500">
@@ -182,7 +185,7 @@ export function ModalCotacao({
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-bold text-stone-500 uppercase mb-1">
-                  Valor Cotado (R$)
+                  Frete (R$ por tonelada)
                 </label>
                 <input
                   type="number"
@@ -192,6 +195,11 @@ export function ModalCotacao({
                   onChange={(e) => setForm({ ...form, valor_cotado: e.target.value })}
                   className="w-full px-3 py-2 border border-stone-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-sm"
                 />
+                {Number(form.valor_cotado) > 0 && (
+                  <p className="mt-1 text-xs text-stone-500">
+                    Total: {fmtBRL(Number(form.valor_cotado) * carregamento.quantidade_total)}
+                  </p>
+                )}
               </div>
               <div>
                 <label className="block text-xs font-bold text-stone-500 uppercase mb-1">

@@ -106,6 +106,12 @@ export interface Carregamento {
   pedido_data_vencimento?: string;
   pedido_saldo_disponivel?: number;
   pedido_quantidade_real?: number;
+  // Relatórios: IE do cliente e destino da entrega (do pedido, com o carregamento como reserva)
+  cliente_ie?: string;
+  fazenda?: string;
+  endereco_entrega?: string;
+  cidade_destino?: string;
+  uf_destino?: string;
 }
 
 export type StatusExecucaoCarregamento = 'agendado' | 'em_carregamento' | 'concluido' | 'cancelado';
@@ -190,6 +196,10 @@ export interface FiltrosRelatorioCarregamento {
   local_carregamento_id?: string;
   data_inicio?: string;
   data_fim?: string;
+  /** Várias transportadoras de uma vez (tem prioridade sobre transportadora_id). */
+  transportadora_ids?: string[];
+  /** Data usada pelo período: criação, prevista ou carregada. */
+  data_base?: 'criado' | 'prevista' | 'carregada';
 }
 
 // ── KPIs ──────────────────────────────────────────────────────

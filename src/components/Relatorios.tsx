@@ -2,7 +2,11 @@ import React, { useState, useEffect } from 'react';
 import { Download, FileText, Filter, RefreshCw } from 'lucide-react';
 import { User } from '../types';
 import { Carregamento, StatusCarregamento, Filial, Transportadora } from '../types/carregamento';
-import { getCarregamentosRelatorio, getFiliais, getTransportadoras } from '../services/carregamentoService';
+import {
+  getCarregamentosRelatorio,
+  getFiliais,
+  getTransportadoras,
+} from '../services/carregamentoService';
 import { getPedidosVenda } from '../services/pedidosVendaService';
 import { getExpenses } from '../services/expenseService';
 import { PedidoVenda } from '../types';
@@ -58,7 +62,10 @@ export default function Relatorios({ currentUser }: RelatoriosProps) {
   // ── Pedidos de Venda ───────────────────────────────────────────
   const [pedidos, setPedidos] = useState<PedidoVenda[]>([]);
   const [loadingPed, setLoadingPed] = useState(false);
-  const [filtroPed, setFiltroPed] = useState({ data_inicio: getFirstDayOfMonth(), data_fim: getTodayDate() });
+  const [filtroPed, setFiltroPed] = useState({
+    data_inicio: getFirstDayOfMonth(),
+    data_fim: getTodayDate(),
+  });
 
   // ── Gastos de Cartão ───────────────────────────────────────────
   const [gastos, setGastos] = useState<CreditCardExpense[]>([]);
@@ -68,8 +75,12 @@ export default function Relatorios({ currentUser }: RelatoriosProps) {
 
   // ── Load filiais and transportadoras ──────────────────────────
   useEffect(() => {
-    getFiliais().then(setFiliais).catch(() => {});
-    getTransportadoras().then(setTransportadoras).catch(() => {});
+    getFiliais()
+      .then(setFiliais)
+      .catch(() => {});
+    getTransportadoras()
+      .then(setTransportadoras)
+      .catch(() => {});
   }, []);
 
   // ── Fetch carregamentos ────────────────────────────────────────
@@ -140,7 +151,8 @@ export default function Relatorios({ currentUser }: RelatoriosProps) {
       Transportadora: c.transportadora?.nome ?? '',
       TipoFrete: c.tipo_frete,
       QuantidadeTotal: c.quantidade_total,
-      ValorFrete: c.valor_frete ?? '',
+      FreteReaisPorTonelada: c.valor_frete_unitario ?? '',
+      FreteTotalPrevisto: c.valor_frete ?? '',
     }));
     exportToCSV(rows, 'relatorio_carregamentos');
   }
@@ -186,7 +198,9 @@ export default function Relatorios({ currentUser }: RelatoriosProps) {
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           <h1 className="text-2xl font-black text-stone-800">📊 Relatórios</h1>
-          <p className="text-stone-400 text-sm mt-0.5">Exportação e análise de dados operacionais</p>
+          <p className="text-stone-400 text-sm mt-0.5">
+            Exportação e análise de dados operacionais
+          </p>
         </div>
         <div className="flex gap-2">
           <button
@@ -249,13 +263,18 @@ export default function Relatorios({ currentUser }: RelatoriosProps) {
                 <select
                   value={filtroCarr.status}
                   onChange={(e) =>
-                    setFiltroCarr((f) => ({ ...f, status: e.target.value as StatusCarregamento | '' }))
+                    setFiltroCarr((f) => ({
+                      ...f,
+                      status: e.target.value as StatusCarregamento | '',
+                    }))
                   }
                   className="w-full text-sm border border-stone-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-amber-400"
                 >
                   <option value="">Todos</option>
                   {ALL_STATUSES.map(([v, l]) => (
-                    <option key={v} value={v}>{l}</option>
+                    <option key={v} value={v}>
+                      {l}
+                    </option>
                   ))}
                 </select>
               </div>
@@ -269,21 +288,29 @@ export default function Relatorios({ currentUser }: RelatoriosProps) {
                   >
                     <option value="">Todas</option>
                     {filiais.map((f) => (
-                      <option key={f.id} value={f.id}>{f.nome}</option>
+                      <option key={f.id} value={f.id}>
+                        {f.nome}
+                      </option>
                     ))}
                   </select>
                 </div>
               )}
               <div>
-                <label className="text-xs text-stone-500 font-medium block mb-1">Transportadora</label>
+                <label className="text-xs text-stone-500 font-medium block mb-1">
+                  Transportadora
+                </label>
                 <select
                   value={filtroCarr.transportadora_id}
-                  onChange={(e) => setFiltroCarr((f) => ({ ...f, transportadora_id: e.target.value }))}
+                  onChange={(e) =>
+                    setFiltroCarr((f) => ({ ...f, transportadora_id: e.target.value }))
+                  }
                   className="w-full text-sm border border-stone-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-amber-400"
                 >
                   <option value="">Todas</option>
                   {transportadoras.map((t) => (
-                    <option key={t.id} value={t.id}>{t.nome}</option>
+                    <option key={t.id} value={t.id}>
+                      {t.nome}
+                    </option>
                   ))}
                 </select>
               </div>
@@ -322,8 +349,21 @@ export default function Relatorios({ currentUser }: RelatoriosProps) {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="bg-stone-50 border-b border-stone-200">
-                      {['#', 'Número', 'Data', 'Filial', 'Status', 'Transportadora', 'Tipo', 'Tonelagem', 'Frete'].map((h) => (
-                        <th key={h} className="px-4 py-3 text-left text-xs font-bold text-stone-500 uppercase tracking-wider whitespace-nowrap">
+                      {[
+                        '#',
+                        'Número',
+                        'Data',
+                        'Filial',
+                        'Status',
+                        'Transportadora',
+                        'Tipo',
+                        'Tonelagem',
+                        'Frete total previsto',
+                      ].map((h) => (
+                        <th
+                          key={h}
+                          className="px-4 py-3 text-left text-xs font-bold text-stone-500 uppercase tracking-wider whitespace-nowrap"
+                        >
                           {h}
                         </th>
                       ))}
@@ -333,22 +373,31 @@ export default function Relatorios({ currentUser }: RelatoriosProps) {
                     {carregamentos.map((c, i) => (
                       <tr key={c.id} className="hover:bg-stone-50 transition-colors">
                         <td className="px-4 py-3 text-stone-400">{i + 1}</td>
-                        <td className="px-4 py-3 font-medium text-stone-800">{c.numero_carregamento}</td>
-                        <td className="px-4 py-3 text-stone-600">{c.criado_em?.slice(0, 10) ?? '—'}</td>
+                        <td className="px-4 py-3 font-medium text-stone-800">
+                          {c.numero_carregamento}
+                        </td>
+                        <td className="px-4 py-3 text-stone-600">
+                          {c.criado_em?.slice(0, 10) ?? '—'}
+                        </td>
                         <td className="px-4 py-3 text-stone-600">{c.filial?.nome ?? '—'}</td>
                         <td className="px-4 py-3">
                           <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-stone-100 text-stone-700">
                             {STATUS_LABELS[c.status] ?? c.status}
                           </span>
                         </td>
-                        <td className="px-4 py-3 text-stone-600">{c.transportadora?.nome ?? '—'}</td>
+                        <td className="px-4 py-3 text-stone-600">
+                          {c.transportadora?.nome ?? '—'}
+                        </td>
                         <td className="px-4 py-3 text-stone-600">{c.tipo_frete}</td>
                         <td className="px-4 py-3 text-stone-600">
                           {c.quantidade_total.toLocaleString('pt-BR')} ton
                         </td>
                         <td className="px-4 py-3 text-stone-600">
                           {c.valor_frete != null
-                            ? c.valor_frete.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+                            ? c.valor_frete.toLocaleString('pt-BR', {
+                                style: 'currency',
+                                currency: 'BRL',
+                              })
                             : '—'}
                         </td>
                       </tr>
@@ -425,8 +474,20 @@ export default function Relatorios({ currentUser }: RelatoriosProps) {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="bg-stone-50 border-b border-stone-200">
-                      {['#', 'Número', 'Data', 'Cliente', 'Produto', 'Quantidade', 'Valor Total', 'Status'].map((h) => (
-                        <th key={h} className="px-4 py-3 text-left text-xs font-bold text-stone-500 uppercase tracking-wider whitespace-nowrap">
+                      {[
+                        '#',
+                        'Número',
+                        'Data',
+                        'Cliente',
+                        'Produto',
+                        'Quantidade',
+                        'Valor Total',
+                        'Status',
+                      ].map((h) => (
+                        <th
+                          key={h}
+                          className="px-4 py-3 text-left text-xs font-bold text-stone-500 uppercase tracking-wider whitespace-nowrap"
+                        >
                           {h}
                         </th>
                       ))}
@@ -436,16 +497,25 @@ export default function Relatorios({ currentUser }: RelatoriosProps) {
                     {pedidos.map((p, i) => (
                       <tr key={p.id} className="hover:bg-stone-50 transition-colors">
                         <td className="px-4 py-3 text-stone-400">{i + 1}</td>
-                        <td className="px-4 py-3 font-medium text-stone-800">{p.numero_pedido ?? '—'}</td>
-                        <td className="px-4 py-3 text-stone-600">{p.data_pedido ?? p.criado_em?.slice(0, 10) ?? '—'}</td>
+                        <td className="px-4 py-3 font-medium text-stone-800">
+                          {p.numero_pedido ?? '—'}
+                        </td>
+                        <td className="px-4 py-3 text-stone-600">
+                          {p.data_pedido ?? p.criado_em?.slice(0, 10) ?? '—'}
+                        </td>
                         <td className="px-4 py-3 text-stone-600">{p.cliente_nome ?? '—'}</td>
                         <td className="px-4 py-3 text-stone-600">{p.produto_nome ?? '—'}</td>
                         <td className="px-4 py-3 text-stone-600">
-                          {p.quantidade_real != null ? `${p.quantidade_real.toLocaleString('pt-BR')} ton` : '—'}
+                          {p.quantidade_real != null
+                            ? `${p.quantidade_real.toLocaleString('pt-BR')} ton`
+                            : '—'}
                         </td>
                         <td className="px-4 py-3 text-stone-600">
                           {p.valor_total_negociado != null
-                            ? p.valor_total_negociado.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+                            ? p.valor_total_negociado.toLocaleString('pt-BR', {
+                                style: 'currency',
+                                currency: 'BRL',
+                              })
                             : '—'}
                         </td>
                         <td className="px-4 py-3">
@@ -510,7 +580,10 @@ export default function Relatorios({ currentUser }: RelatoriosProps) {
                   <thead>
                     <tr className="bg-stone-50 border-b border-stone-200">
                       {['Data', 'Cartão', 'Usuário', 'Descrição', 'Valor', 'Status'].map((h) => (
-                        <th key={h} className="px-4 py-3 text-left text-xs font-bold text-stone-500 uppercase tracking-wider whitespace-nowrap">
+                        <th
+                          key={h}
+                          className="px-4 py-3 text-left text-xs font-bold text-stone-500 uppercase tracking-wider whitespace-nowrap"
+                        >
                           {h}
                         </th>
                       ))}
