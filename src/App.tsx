@@ -10,6 +10,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuthSession } from './hooks/useAuthSession';
 import { useAppRoute } from './hooks/useAppRoute';
 import NativeConnectionBanner from './components/NativeConnectionBanner';
+import { AuthPortalContext } from './components/auth/AuthLayout';
 
 const AuthenticatedApp = React.lazy(() => import('./app/AuthenticatedApp'));
 const PropostaPublicaPage = React.lazy(() => import('./components/propostas/PropostaPublicaPage'));
@@ -68,14 +69,31 @@ export default function App() {
   return <MainApp />;
 }
 
+/** /transportadora: endereço próprio do portal das transportadoras. */
+export const isPortalTransportadora = (pathname: string) =>
+  pathname === '/transportadora' || pathname.startsWith('/transportadora/');
+
 function MainApp() {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const portal = isPortalTransportadora(pathname);
   const { activeModule, activeTab, isPasswordReset, isStandalone } = useAppRoute();
-  const navigateHome = React.useCallback(() => navigate('/'), [navigate]);
+  const navigateHome = React.useCallback(
+    () => navigate(portal ? '/transportadora' : '/'),
+    [navigate, portal]
+  );
   const { currentUser, restoring, login, logout, updateCurrentUser } = useAuthSession(navigateHome);
 
+  // Cada um no seu endereço: transportadora em /transportadora, equipe no sistema.
+  const ehTransportadora = currentUser?.role === 'transportadora';
+  React.useEffect(() => {
+    if (!currentUser) return;
+    if (ehTransportadora && !portal) navigate('/transportadora', { replace: true });
+    if (!ehTransportadora && portal) navigate('/', { replace: true });
+  }, [currentUser, ehTransportadora, navigate, portal]);
+
   return (
-    <>
+    <AuthPortalContext.Provider value={portal}>
       <NativeConnectionBanner />
       <AppAccessGate
         currentUser={currentUser}
@@ -106,6 +124,6 @@ function MainApp() {
           </React.Suspense>
         )}
       </AppAccessGate>
-    </>
+    </AuthPortalContext.Provider>
   );
 }

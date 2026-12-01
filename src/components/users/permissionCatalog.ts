@@ -113,6 +113,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       { id: 'carregamento_ver_arquivadas', label: 'Ver cotações arquivadas' },
       { id: 'transportadoras_create', label: 'Transportadoras — criar' },
       { id: 'transportadoras_edit', label: 'Transportadoras — editar e desativar' },
+      { id: 'transportadoras_logins', label: 'Transportadoras — criar e liberar logins do portal' },
     ],
   },
   {

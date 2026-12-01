@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { User } from '../../types';
-import { Truck, RefreshCw, Plus, X } from 'lucide-react';
+import { Truck, RefreshCw, Plus, X, KeyRound } from 'lucide-react';
 import { Transportadora } from '../../types/carregamento';
 import {
   getAllTransportadoras,
@@ -9,7 +9,8 @@ import {
 } from '../../services/carregamentoService';
 import { useToast } from '../Toast';
 import { closeModalOnBackdrop } from '../../utils/modalUtils';
-import TransportadoraAccessManager from './TransportadoraAccessManager';
+import LoginsPortalModal from './LoginsPortalModal';
+import { listarLoginsTransportadora } from '../../services/transportadoraAccessService';
 
 export function TransportadoraManager({ currentUser }: { currentUser: User }) {
   const { showSuccess, showError } = useToast();
@@ -18,6 +19,12 @@ export function TransportadoraManager({ currentUser }: { currentUser: User }) {
   const isAdminUser = currentUser.role === 'master' || currentUser.role === 'admin';
   const canCreate = isAdminUser || transportadoraPermissions.transportadoras_create === true;
   const canEdit = isAdminUser || transportadoraPermissions.transportadoras_edit === true;
+  // Logins do portal: admin ou quem tem a permissão (o banco confere de novo).
+  const canLogins = isAdminUser || transportadoraPermissions.transportadoras_logins === true;
+  const [loginsDe, setLoginsDe] = useState<Transportadora | null>(null);
+  const [contagem, setContagem] = useState<Record<string, { liberados: number; total: number }>>(
+    {}
+  );
   const [lista, setLista] = useState<Transportadora[]>([]);
   const [loading, setLoading] = useState(false);
   const [editando, setEditando] = useState<Transportadora | null>(null);
@@ -47,6 +54,27 @@ export function TransportadoraManager({ currentUser }: { currentUser: User }) {
   useEffect(() => {
     carregarTodas();
   }, [carregarTodas]);
+
+  const carregarContagem = useCallback(async () => {
+    if (!canLogins) return;
+    try {
+      const logins = await listarLoginsTransportadora();
+      const mapa: Record<string, { liberados: number; total: number }> = {};
+      logins.forEach((login) => {
+        const atual = mapa[login.transportadoraId] ?? { liberados: 0, total: 0 };
+        atual.total += 1;
+        if (login.liberado) atual.liberados += 1;
+        mapa[login.transportadoraId] = atual;
+      });
+      setContagem(mapa);
+    } catch {
+      setContagem({});
+    }
+  }, [canLogins]);
+
+  useEffect(() => {
+    void carregarContagem();
+  }, [carregarContagem]);
 
   const abrirCriacao = () => {
     setForm({ nome: '', cnpj: '', contato: '', telefone: '', email: '', ativo: true });
@@ -143,6 +171,7 @@ export function TransportadoraManager({ currentUser }: { currentUser: User }) {
                 <th className="px-4 py-3">Telefone</th>
                 <th className="px-4 py-3">E-mail</th>
                 <th className="px-4 py-3">Status</th>
+                {canLogins && <th className="px-4 py-3">Logins do portal</th>}
                 <th className="px-4 py-3 text-right">Ações</th>
               </tr>
             </thead>
@@ -166,6 +195,20 @@ export function TransportadoraManager({ currentUser }: { currentUser: User }) {
                       {t.ativo ? 'Ativo' : 'Inativo'}
                     </span>
                   </td>
+                  {canLogins && (
+                    <td className="px-4 py-3">
+                      <button
+                        type="button"
+                        onClick={() => setLoginsDe(t)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-amber-700"
+                      >
+                        <KeyRound className="h-3.5 w-3.5" />
+                        {contagem[t.id]?.total
+                          ? `${contagem[t.id].liberados} liberado(s)`
+                          : 'Criar login'}
+                      </button>
+                    </td>
+                  )}
                   <td className="px-4 py-3 text-right">
                     {canEdit ? (
                       <div className="flex justify-end gap-1">
@@ -197,8 +240,12 @@ export function TransportadoraManager({ currentUser }: { currentUser: User }) {
         </div>
       )}
 
-      {['master', 'admin'].includes(currentUser.role) && (
-        <TransportadoraAccessManager currentUser={currentUser} transportadoras={lista} />
+      {loginsDe && (
+        <LoginsPortalModal
+          transportadora={loginsDe}
+          onClose={() => setLoginsDe(null)}
+          onChange={() => void carregarContagem()}
+        />
       )}
 
       {/* Formulário de criação/edição */}
