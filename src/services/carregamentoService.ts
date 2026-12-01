@@ -703,13 +703,7 @@ export async function getCarregamentosCalendario(
       branches(*),
       transportadoras!carregamentos_transportadora_id_fkey(*),
       locais_carregamento(*),
-      pedidos_venda!carregamentos_pedido_venda_id_fkey(
-        cliente_nome_novo,
-        produto_nome,
-        data_vencimento,
-        saldo_disponivel,
-        quantidade_real
-      )
+      ${PEDIDO_RELATORIO}
     `;
 
   // Query 1: carregamentos with data_prevista_carregamento in range
@@ -744,25 +738,7 @@ export async function getCarregamentosCalendario(
 
   const rows = [...(r1.data ?? []), ...(r2.data ?? [])];
 
-  const mapRow = (d: Record<string, unknown>): Carregamento => {
-    const pv = d.pedidos_venda as Record<string, unknown> | null;
-    return {
-      ...mapCarregamento(d),
-      filial: d.branches ? mapBranchToFilial(d.branches as Record<string, unknown>) : undefined,
-      transportadora: d.transportadoras
-        ? mapTransportadora(d.transportadoras as Record<string, unknown>)
-        : undefined,
-      local_carregamento: d.locais_carregamento
-        ? mapLocalCarregamento(d.locais_carregamento as Record<string, unknown>)
-        : undefined,
-      pedido_cliente_nome: pv?.cliente_nome_novo as string | undefined,
-      pedido_produto_nome: pv?.produto_nome as string | undefined,
-      pedido_data_vencimento: pv?.data_vencimento as string | undefined,
-      pedido_saldo_disponivel:
-        pv?.saldo_disponivel != null ? Number(pv.saldo_disponivel) : undefined,
-      pedido_quantidade_real: pv?.quantidade_real != null ? Number(pv.quantidade_real) : undefined,
-    };
-  };
+  const mapRow = (d: Record<string, unknown>): Carregamento => mapCarregamentoRelatorio(d);
 
   return rows.map(mapRow);
 }
@@ -781,13 +757,7 @@ export async function getCarregamentosLogistica(filialIds?: string[]): Promise<C
       branches(*),
       transportadoras!carregamentos_transportadora_id_fkey(*),
       locais_carregamento(*),
-      pedidos_venda!carregamentos_pedido_venda_id_fkey(
-        cliente_nome_novo,
-        produto_nome,
-        data_vencimento,
-        saldo_disponivel,
-        quantidade_real
-      )
+      ${PEDIDO_RELATORIO}
     `
     )
     .not('status', 'in', '(cancelado,carregado)')
@@ -800,23 +770,7 @@ export async function getCarregamentosLogistica(filialIds?: string[]): Promise<C
   const { data, error } = await query;
   if (error) throw error;
   if (!data) throw new Error('Consulta indisponível. Atualize e tente novamente.');
-  return data.map((d) => {
-    const pv = d.pedidos_venda as Record<string, unknown> | null;
-    return {
-      ...mapCarregamento(d),
-      filial: d.branches ? mapBranchToFilial(d.branches as Record<string, unknown>) : undefined,
-      transportadora: d.transportadoras ? mapTransportadora(d.transportadoras) : undefined,
-      local_carregamento: d.locais_carregamento
-        ? mapLocalCarregamento(d.locais_carregamento as Record<string, unknown>)
-        : undefined,
-      pedido_cliente_nome: pv?.cliente_nome_novo as string | undefined,
-      pedido_produto_nome: pv?.produto_nome as string | undefined,
-      pedido_data_vencimento: pv?.data_vencimento as string | undefined,
-      pedido_saldo_disponivel:
-        pv?.saldo_disponivel != null ? Number(pv.saldo_disponivel) : undefined,
-      pedido_quantidade_real: pv?.quantidade_real != null ? Number(pv.quantidade_real) : undefined,
-    };
-  });
+  return data.map((d) => mapCarregamentoRelatorio(d as Record<string, unknown>));
 }
 
 export async function getCarregamentosByPedidoVenda(pedidoVendaId: string): Promise<{

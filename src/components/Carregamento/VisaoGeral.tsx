@@ -5,6 +5,7 @@ import { Package, RefreshCw, X, MapPin, Pencil, Trash2, History, Search } from '
 import { Carregamento, StatusCarregamento } from '../../types/carregamento';
 import RegionFilterSelect, { matchesRegionFilter } from '../regions/RegionFilterSelect';
 import { useMyRegions } from '../../hooks/useMyRegions';
+import { clienteDaCarga, destinoDaCarga } from '../../utils/carregamentoReport';
 import { StatusBadge, canEditDeleteCarregamento, fmtCarregamentoNum, fmtDate } from './shared';
 
 export interface TabelaCarregamentosProps {
@@ -55,9 +56,9 @@ export function TabelaCarregamentos({
             <th className="px-4 py-3">Tipo</th>
             <th className="px-4 py-3">Status</th>
             <th className="px-4 py-3">Pedido de Venda</th>
-            <th className="px-4 py-3">Cliente / Fazenda</th>
-            <th className="px-4 py-3">Filial</th>
-            <th className="px-4 py-3">Local</th>
+            <th className="px-4 py-3">Cliente / IE</th>
+            <th className="px-4 py-3">Destino</th>
+            <th className="px-4 py-3">Origem</th>
             <th className="px-4 py-3">Qtd (ton)</th>
             <th className="px-4 py-3">Dt. Prevista</th>
             <th className="px-4 py-3">Transportadora</th>
@@ -100,41 +101,35 @@ export function TabelaCarregamentos({
                 {(() => {
                   const ped = pedidos.find((p) => p.id === c.pedido_venda_id);
                   const cli = clients.find((cl) => cl.id === ped?.cliente_id);
-                  const clientName = cli?.name || c.cliente_nome || ped?.cliente_nome || '—';
-                  const farmName = cli?.fazenda || '—';
+                  const clientName = clienteDaCarga(c) || cli?.name || ped?.cliente_nome || '—';
+                  const ie = c.cliente_ie || cli?.stateRegistration;
                   return (
                     <div className="text-xs">
                       <span
-                        className="font-semibold text-stone-800 block truncate max-w-[150px]"
+                        className="font-semibold text-stone-800 block truncate max-w-[180px]"
                         title={clientName}
                       >
                         {clientName}
                       </span>
-                      {farmName !== '—' && (
-                        <span
-                          className="text-stone-400 text-[10px] block truncate max-w-[150px]"
-                          title={farmName}
-                        >
-                          {farmName}
-                        </span>
-                      )}
+                      {ie && <span className="text-stone-400 text-[10px] block">IE {ie}</span>}
                     </div>
                   );
                 })()}
               </td>
-              <td className="px-4 py-3 text-stone-600 text-xs">{c.filial?.nome ?? '—'}</td>
-              <td className="px-4 py-3 text-stone-600 text-xs">
-                {c.local_carregamento ? (
-                  <span className="flex items-center gap-1">
-                    <MapPin className="w-3 h-3 text-stone-400 flex-shrink-0" />
-                    {c.local_carregamento.nome}
-                    {c.local_carregamento.cidade && (
-                      <span className="text-stone-400">— {c.local_carregamento.cidade}</span>
-                    )}
+              <td className="px-4 py-3 text-xs text-stone-600">
+                {destinoDaCarga(c) ? (
+                  <span className="flex items-start gap-1 max-w-[220px]" title={destinoDaCarga(c)}>
+                    <MapPin className="w-3 h-3 mt-0.5 text-stone-400 flex-shrink-0" />
+                    <span className="line-clamp-2">{destinoDaCarga(c)}</span>
                   </span>
+                ) : c.tipo_frete === 'FOB' ? (
+                  <span className="text-stone-400">cliente retira</span>
                 ) : (
                   '—'
                 )}
+              </td>
+              <td className="px-4 py-3 text-stone-600 text-xs">
+                {[c.filial?.nome, c.local_carregamento?.nome].filter(Boolean).join(' / ') || '—'}
               </td>
               <td className="px-4 py-3 text-stone-700 font-mono">
                 <div className="text-xs">
