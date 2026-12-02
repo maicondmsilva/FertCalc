@@ -5,17 +5,12 @@ vi.mock('../supabase', () => ({ supabase: {} }));
 import { diaDoAgendamento } from '../carregamentoService';
 
 describe('diaDoAgendamento', () => {
-  it('meia-noite UTC antiga vale só o dia gravado', () => {
+  it('meia-noite UTC antiga vale o dia gravado', () => {
     expect(diaDoAgendamento('2026-12-01T00:00:00+00:00')).toEqual({ dia: '2026-12-01' });
     expect(diaDoAgendamento('2026-12-01T00:00:00Z')).toEqual({ dia: '2026-12-01' });
   });
 
-  it('horário marcado vira dia e hora locais', () => {
-    const valor = new Date(2026, 11, 4, 8, 30).toISOString();
-    expect(diaDoAgendamento(valor)).toEqual({ dia: '2026-12-04', horario: '08:30' });
-  });
-
-  it('meio-dia local (só o dia) não mostra horário', () => {
+  it('agendamento gravado ao meio-dia local cai no próprio dia', () => {
     const valor = new Date(2026, 11, 4, 12, 0).toISOString();
     expect(diaDoAgendamento(valor)).toEqual({ dia: '2026-12-04' });
   });

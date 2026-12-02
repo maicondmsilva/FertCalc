@@ -95,10 +95,8 @@ export function CalendarioCarregamentos({ currentUser: _currentUser }: { current
   const porDia = useMemo(() => {
     const mapa = new Map<string, AgendamentoCalendario[]>();
     agenda.forEach((item) => mapa.set(item.dia, [...(mapa.get(item.dia) ?? []), item]));
-    // Com horário primeiro, em ordem; sem horário (só o dia) no fim.
-    mapa.forEach((itens) =>
-      itens.sort((a, b) => (a.horario ?? '99:99').localeCompare(b.horario ?? '99:99'))
-    );
+    // O agendamento é por dia: no dia, ordena pelo número da carga.
+    mapa.forEach((itens) => itens.sort((a, b) => (a.carga.numero ?? 0) - (b.carga.numero ?? 0)));
     return mapa;
   }, [agenda]);
 
@@ -248,7 +246,6 @@ export function CalendarioCarregamentos({ currentUser: _currentUser }: { current
                           className={`block truncate rounded px-1 py-0.5 text-[10px] font-bold ${situacao(item.status).cor}`}
                           title={`${fmtCarregamentoNum(item.carga)} · ${item.placa ?? ''} · ${clienteDaCarga(item.carga)}`}
                         >
-                          {item.horario ? `${item.horario} ` : ''}
                           {fmtCarregamentoNum(item.carga)}
                           {item.placa ? ` · ${item.placa}` : ''}
                         </span>
@@ -349,7 +346,6 @@ export function CalendarioCarregamentos({ currentUser: _currentUser }: { current
                           {item.status === 'concluido'
                             ? `${tons(item.quantidadeCarregada)} carregadas`
                             : `${tons(item.quantidadeAgendada)} agendadas`}
-                          {item.horario ? ` · ${item.horario}` : ''}
                           {item.carga.valor_frete_unitario
                             ? ` · ${fmtBRL(item.carga.valor_frete_unitario)}/t`
                             : ''}

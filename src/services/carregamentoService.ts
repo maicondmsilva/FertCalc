@@ -895,7 +895,6 @@ export interface AgendamentoCalendario {
   id: string;
   status: string;
   dia: string;
-  horario?: string;
   placa?: string;
   placaCarreta?: string;
   motorista?: string;
@@ -909,15 +908,13 @@ export interface AgendamentoCalendario {
  * Dia local do agendamento. Datas antigas foram gravadas como meia-noite UTC
  * (só o dia); nelas vale o dia gravado, e não o horário convertido.
  */
-export function diaDoAgendamento(valor: string): { dia: string; horario?: string } {
+export function diaDoAgendamento(valor: string): { dia: string } {
   const data = new Date(valor);
   if (Number.isNaN(data.getTime())) return { dia: valor.slice(0, 10) };
   if (/T00:00:00(\.0+)?(Z|\+00(:00)?)$|^\d{4}-\d{2}-\d{2} 00:00:00\+00$/.test(valor)) {
     return { dia: valor.slice(0, 10) };
   }
-  const dia = `${data.getFullYear()}-${String(data.getMonth() + 1).padStart(2, '0')}-${String(data.getDate()).padStart(2, '0')}`;
-  const horario = data.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-  return { dia, horario: horario === '12:00' ? undefined : horario };
+  return { dia: dataLocalIso(data) };
 }
 
 /** Viagens agendadas no mês (as canceladas ficam de fora). */
@@ -951,12 +948,11 @@ export async function getAgendaCalendario(
   return (data ?? [])
     .map((row) => {
       const r = row as Record<string, unknown>;
-      const { dia, horario } = diaDoAgendamento(String(r.data_agendamento ?? ''));
+      const { dia } = diaDoAgendamento(String(r.data_agendamento ?? ''));
       return {
         id: r.id as string,
         status: (r.status as string) || '',
         dia,
-        horario,
         placa: (r.placa_veiculo as string) || undefined,
         placaCarreta: (r.placa_carreta as string) || undefined,
         motorista: (r.motorista_nome as string) || undefined,
