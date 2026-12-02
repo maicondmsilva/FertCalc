@@ -125,6 +125,7 @@ export default function CommercialConditionsForm({
   clientId,
   clientName,
   showQuantity = true,
+  showJurosElevado = false,
 }: {
   factors: ConditionsFactors;
   onChange: ConditionsChange;
@@ -134,6 +135,8 @@ export default function CommercialConditionsForm({
   clientName?: string;
   /** Na proposta a quantidade fica na tabela de produtos. */
   showQuantity?: boolean;
+  /** Botão "Juros elevado" (por enquanto só na calculadora de teste). */
+  showJurosElevado?: boolean;
 }) {
   const isUsd = currency === 'USD';
   const currencySymbol = isUsd ? 'US$' : 'R$';
@@ -401,15 +404,28 @@ export default function CommercialConditionsForm({
             </Field>
           </div>
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-stone-700">
-              <input
-                type="checkbox"
-                checked={Boolean(factors.exemptCurrentMonth)}
-                onChange={(event) => set('exemptCurrentMonth', event.target.checked)}
-                className="h-5 w-5 rounded border-stone-300 text-emerald-600 focus:ring-emerald-500"
-              />
-              Isentar juros do mês atual
-            </label>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-stone-700">
+                <input
+                  type="checkbox"
+                  checked={Boolean(factors.exemptCurrentMonth)}
+                  onChange={(event) => set('exemptCurrentMonth', event.target.checked)}
+                  className="h-5 w-5 rounded border-stone-300 text-emerald-600 focus:ring-emerald-500"
+                />
+                Isentar juros do mês atual
+              </label>
+              {showJurosElevado && (
+                <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-stone-700">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(factors.jurosElevado)}
+                    onChange={(event) => set('jurosElevado', event.target.checked)}
+                    className="h-5 w-5 rounded border-stone-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  Juros elevado
+                </label>
+              )}
+            </div>
             <span className="text-sm text-stone-500">
               {factors.dueDate
                 ? `${interestDays} dia(s) de juros · vence ${new Date(

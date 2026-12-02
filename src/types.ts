@@ -438,6 +438,7 @@ export interface ProfitabilityAnalysis {
   dueDate?: string;
   exemptCurrentMonth?: boolean;
   interestStartDate?: string;
+  jurosElevado?: boolean;
   paymentCondition?: 'vencimento' | 'ddf';
   dataCarregamento?: string;
   ddfDias?: number;
@@ -538,6 +539,8 @@ export interface PricingFactors {
   dueDate: string;
   exemptCurrentMonth: boolean;
   interestStartDate?: string;
+  /** Juros elevado: os juros incidem também sobre o frete. Desligado = cálculo atual. */
+  jurosElevado?: boolean;
   paymentCondition?: 'vencimento' | 'ddf';
   dataCarregamento?: string;
   ddfDias?: number;

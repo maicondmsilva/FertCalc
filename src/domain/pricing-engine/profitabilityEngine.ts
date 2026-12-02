@@ -13,6 +13,8 @@ export interface ProfitabilityInput {
   dueDate?: string;
   exemptCurrentMonth?: boolean;
   interestStartDate?: string;
+  /** Juros elevado: retira os juros do preço com frete (menos a comissão) e só depois o frete; sem alíquota. */
+  jurosElevado?: boolean;
   paymentCondition?: 'vencimento' | 'ddf';
   dataCarregamento?: string;
   ddfDias?: number;
@@ -51,6 +53,34 @@ export function calculateProfitability(
     options.today ?? new Date(),
     input.interestStartDate
   );
+  const monthlyRate = Math.max(0, numeric(input.interestRate)) / 100;
+  const interestFactor = Math.pow(1 + monthlyRate, Math.max(0, daysOfInterest / 30));
+  const packagingDeduction = numeric(input.packagingValue);
+
+  if (input.jurosElevado) {
+    // (preço − comissão) ÷ (1 + juros)^(dias/30) − frete − embalagem − custo.
+    const commissionDeduction = roundMoney(
+      unitaryPrice * (Math.max(0, numeric(input.commissionRate)) / 100)
+    );
+    const priceAfterCommission = roundMoney(unitaryPrice - commissionDeduction);
+    const priceBeforeInterest = roundMoney(priceAfterCommission / interestFactor);
+    const interestDeduction = roundMoney(priceAfterCommission - priceBeforeInterest);
+    const netRevenue = roundMoney(priceBeforeInterest - freightDeduction - packagingDeduction);
+    const profitability = roundMoney(netRevenue - baseCostAfterFactor);
+    return {
+      baseCostAfterFactor,
+      commissionDeduction,
+      interestDeduction,
+      taxDeduction: 0,
+      netRevenue,
+      profitability,
+      profitabilityPercent:
+        baseCostAfterFactor > 0 ? (profitability / baseCostAfterFactor) * 100 : 0,
+      daysOfInterest,
+      packagingDeduction,
+    };
+  }
+
   const priceAfterFreight = roundMoney(Math.max(0, unitaryPrice - freightDeduction));
   const taxRate = Math.max(0, numeric(input.taxRate)) / 100;
   const priceAfterTax = roundMoney(priceAfterFreight / (1 + taxRate));
@@ -60,11 +90,8 @@ export function calculateProfitability(
   // não um acréscimo embutido que deva ser descapitalizado.
   const commissionDeduction = roundMoney(priceAfterTax * commissionRate);
   const priceAfterCommission = roundMoney(priceAfterTax - commissionDeduction);
-  const monthlyRate = Math.max(0, numeric(input.interestRate)) / 100;
-  const interestFactor = Math.pow(1 + monthlyRate, Math.max(0, daysOfInterest / 30));
   const priceBeforeInterest = roundMoney(priceAfterCommission / interestFactor);
   const interestDeduction = roundMoney(priceAfterCommission - priceBeforeInterest);
-  const packagingDeduction = numeric(input.packagingValue);
   const netRevenue = roundMoney(priceBeforeInterest - packagingDeduction);
   const profitability = roundMoney(netRevenue - baseCostAfterFactor);
 
@@ -120,6 +147,7 @@ export function createProfitabilityAnalysis(
     dueDate: input.dueDate,
     exemptCurrentMonth: input.exemptCurrentMonth,
     interestStartDate: input.interestStartDate,
+    jurosElevado: input.jurosElevado || undefined,
     paymentCondition: input.paymentCondition,
     dataCarregamento: input.dataCarregamento,
     ddfDias: input.ddfDias,

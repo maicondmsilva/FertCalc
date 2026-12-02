@@ -406,6 +406,11 @@ export default function BetaProfitabilityModal({
               onChange={(checked) => set({ exemptCurrentMonth: checked })}
               label="Isentar juros no mês atual"
             />
+            <Switch
+              checked={form.jurosElevado}
+              onChange={(checked) => set({ jurosElevado: checked })}
+              label="Juros elevado"
+            />
           </FormSection>
 
           <FormSection

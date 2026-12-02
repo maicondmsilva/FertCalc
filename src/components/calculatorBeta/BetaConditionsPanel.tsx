@@ -62,6 +62,7 @@ export default function BetaConditionsPanel({
         embalagens={embalagens}
         clientId={globalFactors.client?.id || undefined}
         clientName={globalFactors.client?.name}
+        showJurosElevado
       />
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-indigo-100 pt-3">
