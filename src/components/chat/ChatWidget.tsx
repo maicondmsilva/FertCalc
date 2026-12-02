@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
@@ -7,10 +7,14 @@ import {
   BellOff,
   CheckCheck,
   Download,
-  Eye,
+  Check,
+  ChevronDown,
   FileText,
   Loader2,
+  Maximize2,
   MessageCircle,
+  Minimize2,
+  MoreHorizontal,
   Paperclip,
   Pencil,
   Pin,
@@ -21,6 +25,7 @@ import {
   Settings,
   Smile,
   SmilePlus,
+  Sticker,
   Trash2,
   UserRound,
   Users,
@@ -75,6 +80,22 @@ import {
   validateChatAttachmentFiles,
 } from '../../services/chatService';
 import { useToast } from '../Toast';
+import ChatEmojiPicker from './ChatEmojiPicker';
+import {
+  CHAT_STICKERS,
+  buildTimeline,
+  filterConversations,
+  listTimeLabel,
+  loadDraft,
+  previewText,
+  saveDraft,
+  splitLinks,
+  statusLabel,
+  stickerBody,
+  stickerFromBody,
+  timeLabel,
+  type ConversationFilter,
+} from './chatFormat';
 
 interface ChatWidgetProps {
   currentUser: User;
@@ -123,15 +144,116 @@ const EMOJI_CATEGORIES = {
     '😭',
     '😡',
     '🥳',
+    '😅',
+    '😉',
+    '🙃',
+    '😴',
+    '🤗',
+    '🤯',
+    '😬',
+    '🙄',
   ],
-  gestos: ['👍', '👎', '👏', '🙏', '💪', '🤝', '👌', '✌️', '🫶', '👋', '👉', '✅'],
-  trabalho: ['📦', '🚚', '💰', '📊', '📈', '📅', '📌', '💡', '⚠️', '🎯', '🔔', '✉️'],
-  natureza: ['🌱', '🌿', '🌾', '🌽', '🌻', '☘️', '🌧️', '☀️', '💧', '🌎'],
-  celebracao: ['🎉', '🎊', '🏆', '🌟', '❤️', '💚', '🔥', '💯', '🎁', '🥂'],
+  gestos: [
+    '👍',
+    '👎',
+    '👏',
+    '🙏',
+    '💪',
+    '🤝',
+    '👌',
+    '✌️',
+    '🫶',
+    '👋',
+    '👉',
+    '✅',
+    '❌',
+    '🤞',
+    '🙌',
+    '👀',
+  ],
+  trabalho: [
+    '📦',
+    '🚚',
+    '💰',
+    '📊',
+    '📈',
+    '📅',
+    '📌',
+    '💡',
+    '⚠️',
+    '🎯',
+    '🔔',
+    '✉️',
+    '📝',
+    '📎',
+    '🧾',
+    '⏰',
+  ],
+  natureza: [
+    '🌱',
+    '🌿',
+    '🌾',
+    '🌽',
+    '🌻',
+    '☘️',
+    '🌧️',
+    '☀️',
+    '💧',
+    '🌎',
+    '🐄',
+    '🚜',
+    '🍃',
+    '🌳',
+    '⛅',
+    '🌈',
+  ],
+  celebracao: [
+    '🎉',
+    '🎊',
+    '🏆',
+    '🌟',
+    '❤️',
+    '💚',
+    '🔥',
+    '💯',
+    '🎁',
+    '🥂',
+    '🥳',
+    '👑',
+    '🎯',
+    '🚀',
+    '✨',
+    '🍾',
+  ],
 } as const;
 
 type EmojiCategory = keyof typeof EMOJI_CATEGORIES;
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '✅'];
+
+/** Toque curto de mensagem nova (sem arquivo de áudio). */
+function playChatSound() {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const context = new AudioCtx();
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    oscillator.type = 'sine';
+    oscillator.frequency.setValueAtTime(880, context.currentTime);
+    oscillator.frequency.setValueAtTime(1175, context.currentTime + 0.09);
+    gain.gain.setValueAtTime(0.0001, context.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.12, context.currentTime + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.25);
+    oscillator.connect(gain).connect(context.destination);
+    oscillator.start();
+    oscillator.stop(context.currentTime + 0.26);
+    oscillator.onended = () => void context.close();
+  } catch {
+    // Sem áudio liberado pelo navegador: segue sem som.
+  }
+}
 
 export default function ChatWidget({ currentUser }: ChatWidgetProps) {
   const { showError } = useToast();
@@ -208,6 +330,26 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
   const typingStopTimerRef = useRef<number | null>(null);
   const lastTypingBroadcastRef = useRef(0);
   const remoteTypingTimersRef = useRef<Map<string, number>>(new Map());
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
+  const keepScrollFromBottomRef = useRef<number | null>(null);
+  const conversationsRef = useRef<ChatConversation[]>([]);
+  const ownStatusRef = useRef<ChatPresenceStatus>('available');
+  const [expanded, setExpanded] = useState(false);
+  const [listFilter, setListFilter] = useState<ConversationFilter>('todas');
+  const [listSearch, setListSearch] = useState('');
+  const [showDetails, setShowDetails] = useState(false);
+  const [newBelow, setNewBelow] = useState(0);
+  const [confirmDeleteMessageId, setConfirmDeleteMessageId] = useState<string | null>(null);
+  const [emojiTab, setEmojiTab] = useState<'emojis' | 'figurinhas'>('emojis');
+  const [showAllEmojis, setShowAllEmojis] = useState(false);
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const [memberNames, setMemberNames] = useState<Record<string, string>>({});
+  const [notificationPermission, setNotificationPermission] = useState<string>(() =>
+    typeof window !== 'undefined' && 'Notification' in window
+      ? window.Notification.permission
+      : 'unsupported'
+  );
 
   const unreadCount = useMemo(
     () =>
@@ -396,6 +538,28 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
   }, [messages]);
 
   useEffect(() => {
+    conversationsRef.current = conversations;
+  }, [conversations]);
+
+  useEffect(() => {
+    ownStatusRef.current = ownStatus;
+  }, [ownStatus]);
+
+  // Os links assinados de anexos e fotos valem 1 hora: renova enquanto a conversa está aberta.
+  useEffect(() => {
+    if (!isOpen || !selected) return;
+    const conversationId = selected.conversationId;
+    const timer = window.setInterval(
+      () => {
+        void refreshAttachments(conversationId);
+      },
+      45 * 60 * 1000
+    );
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, selected?.conversationId]);
+
+  useEffect(() => {
     if (!currentUser.organizationId) return;
     return subscribeToChatPresence(
       currentUser.organizationId,
@@ -531,27 +695,33 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
 
   useEffect(
     () =>
-      subscribeToChatReads(() => {
+      subscribeToChatReads((changedConversationId) => {
         const conversationId = selectedRef.current?.conversationId;
-        if (conversationId) void refreshReceipts(conversationId);
+        if (!conversationId) return;
+        if (changedConversationId && changedConversationId !== conversationId) return;
+        void refreshReceipts(conversationId);
       }),
     [refreshReceipts]
   );
 
   useEffect(
     () =>
-      subscribeToChatAttachments(() => {
+      subscribeToChatAttachments((messageId) => {
         const conversationId = selectedRef.current?.conversationId;
-        if (conversationId) void refreshAttachments(conversationId);
+        if (!conversationId) return;
+        if (messageId && !messagesRef.current.some((message) => message.id === messageId)) return;
+        void refreshAttachments(conversationId);
       }),
     [refreshAttachments]
   );
 
   useEffect(
     () =>
-      subscribeToChatReactions(() => {
+      subscribeToChatReactions((messageId) => {
         const conversationId = selectedRef.current?.conversationId;
-        if (conversationId) void refreshReactions(conversationId);
+        if (!conversationId) return;
+        if (messageId && !messagesRef.current.some((message) => message.id === messageId)) return;
+        void refreshReactions(conversationId);
       }),
     [refreshReactions]
   );
@@ -562,7 +732,17 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
     return subscribeToChatMessages(
       currentUser.id,
       (message) => {
+        const isNewFromOther =
+          message.senderId !== currentUser.id &&
+          !message.editedAt &&
+          !message.deletedAt &&
+          !messagesRef.current.some((item) => item.id === message.id) &&
+          Date.now() - new Date(message.createdAt).getTime() < 2 * 60 * 1000;
+        if (isNewFromOther) notifyIncoming(message);
         if (selectedRef.current?.conversationId === message.conversationId) {
+          if (isNewFromOther && !stickToBottomRef.current) setNewBelow((count) => count + 1);
+          if (message.body === '📎 Anexo' || isNewFromOther)
+            window.setTimeout(() => void refreshAttachments(message.conversationId), 600);
           setMessages((current) => mergeMessages(current, [message]));
           if (message.senderId !== currentUser.id && isOpenRef.current) {
             void markChatRead(message.conversationId).then(refreshConversations);
@@ -593,6 +773,7 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
         }
       }
     );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUser.id, reconcileSelectedConversation, refreshConversations]);
 
   useEffect(() => {
@@ -627,11 +808,75 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
     return () => window.clearTimeout(timeout);
   }, [isOpen, search, showContacts, showError]);
 
-  useEffect(() => {
-    if (typeof endRef.current?.scrollIntoView === 'function') {
-      endRef.current.scrollIntoView({ behavior: 'smooth' });
+  // Rola para o fim só se a pessoa já estava no fim; ao carregar as antigas, mantém a posição.
+  useLayoutEffect(() => {
+    const container = scrollRef.current;
+    if (container && keepScrollFromBottomRef.current !== null) {
+      container.scrollTop = container.scrollHeight - keepScrollFromBottomRef.current;
+      keepScrollFromBottomRef.current = null;
+      return;
     }
-  }, [messages.length]);
+    if (stickToBottomRef.current && typeof endRef.current?.scrollIntoView === 'function') {
+      endRef.current.scrollIntoView({ block: 'end' });
+    }
+  }, [messages, loadingMessages]);
+
+  const handleMessagesScroll = () => {
+    const container = scrollRef.current;
+    if (!container) return;
+    const nearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 80;
+    stickToBottomRef.current = nearBottom;
+    if (nearBottom) setNewBelow(0);
+  };
+
+  const scrollToBottom = () => {
+    stickToBottomRef.current = true;
+    setNewBelow(0);
+    if (typeof endRef.current?.scrollIntoView === 'function')
+      endRef.current.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  };
+
+  const notifyIncoming = (message: ChatMessage) => {
+    const conversation = conversationsRef.current.find(
+      (item) => item.conversationId === message.conversationId
+    );
+    if (conversation && isMuted(conversation)) return;
+    if (ownStatusRef.current === 'do_not_disturb') return;
+    const visible =
+      document.visibilityState === 'visible' &&
+      isOpenRef.current &&
+      selectedRef.current?.conversationId === message.conversationId;
+    if (visible) return;
+    playChatSound();
+    if (
+      !('Notification' in window) ||
+      window.Notification.permission !== 'granted' ||
+      document.visibilityState === 'visible'
+    )
+      return;
+    try {
+      const notification = new window.Notification(conversation?.contactName || 'Nova mensagem', {
+        body: previewText(message.body).slice(0, 140) || 'Nova mensagem',
+        tag: `chat-${message.conversationId}`,
+      });
+      notification.onclick = () => {
+        window.focus();
+        setIsOpen(true);
+        notification.close();
+      };
+    } catch {
+      // Alguns navegadores (celular) só avisam pelo service worker.
+    }
+  };
+
+  const requestNotifications = async () => {
+    if (!('Notification' in window)) return;
+    try {
+      setNotificationPermission(await window.Notification.requestPermission());
+    } catch {
+      setNotificationPermission(window.Notification.permission);
+    }
+  };
 
   useEffect(() => {
     const composer = composerRef.current;
@@ -642,6 +887,23 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
   }, [draft]);
 
   const openConversation = async (conversation: ChatConversation) => {
+    const previous = selectedRef.current;
+    if (previous) saveDraft(currentUser.id, previous.conversationId, draft);
+    setDraft(loadDraft(currentUser.id, conversation.conversationId));
+    stickToBottomRef.current = true;
+    setNewBelow(0);
+    setPendingFiles([]);
+    setShowEmojis(false);
+    setMemberNames(
+      conversation.contactId ? { [conversation.contactId]: conversation.contactName } : {}
+    );
+    if (conversation.conversationType === 'group') {
+      void listChatGroupMembers(conversation.conversationId)
+        .then((members) =>
+          setMemberNames(Object.fromEntries(members.map((member) => [member.id, member.name])))
+        )
+        .catch((error) => console.error('[Chat] Falha ao carregar participantes:', error));
+    }
     setSelected(conversation);
     selectedRef.current = conversation;
     setMessages([]);
@@ -787,11 +1049,12 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
   };
 
   const changeOwnStatus = async (status: ChatPresenceStatus) => {
+    const previous = ownStatus;
     setOwnStatus(status);
     try {
       await updateOwnChatProfile({ status });
     } catch {
-      setOwnStatus('available');
+      setOwnStatus(previous);
       showError('Não foi possível atualizar seu status.');
     }
   };
@@ -817,7 +1080,9 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
         { createdAt: oldest.createdAt, id: oldest.id },
         50
       );
-      setMessages((current) => [...rows].reverse().concat(current));
+      const container = scrollRef.current;
+      if (container) keepScrollFromBottomRef.current = container.scrollHeight - container.scrollTop;
+      setMessages((current) => mergeMessages(current, [...rows].reverse()));
       setHasOlder(rows.length === 50);
     } catch {
       showError('Não foi possível carregar mensagens anteriores.');
@@ -834,6 +1099,8 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
       return;
     }
     sendingRef.current = true;
+    stickToBottomRef.current = true;
+    saveDraft(currentUser.id, selected.conversationId, '');
     if (typingStopTimerRef.current) window.clearTimeout(typingStopTimerRef.current);
     void typingControllerRef.current?.sendTyping(selected.conversationId, false);
     setUploadingFiles(pendingFiles.length > 0);
@@ -860,6 +1127,7 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
     } catch (error) {
       console.error('[Chat] Falha ao enviar mensagem:', error);
       setDraft(body);
+      saveDraft(currentUser.id, selected.conversationId, body);
       const errorMessage =
         typeof error === 'object' && error && 'message' in error ? String(error.message) : '';
       showError(
@@ -877,6 +1145,7 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
     const nextValue = value.slice(0, 4000);
     setDraft(nextValue);
     if (!selected) return;
+    saveDraft(currentUser.id, selected.conversationId, nextValue);
     const now = Date.now();
     if (nextValue && now - lastTypingBroadcastRef.current > 800) {
       lastTypingBroadcastRef.current = now;
@@ -964,7 +1233,8 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
   };
 
   const handleDeleteMessage = async (messageId: string) => {
-    if (messageActionId || !window.confirm('Excluir esta mensagem para todos?')) return;
+    setConfirmDeleteMessageId(null);
+    if (messageActionId) return;
     setMessageActionId(messageId);
     try {
       const updated = await deleteChatMessage(messageId);
@@ -1020,6 +1290,29 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
     });
   };
 
+  const sendSticker = async (stickerId: string) => {
+    if (!selected || sendingRef.current) return;
+    sendingRef.current = true;
+    stickToBottomRef.current = true;
+    setShowEmojis(false);
+    try {
+      const saved = await sendChatMessage(
+        selected.conversationId,
+        stickerBody(stickerId),
+        crypto.randomUUID(),
+        replyingTo?.id
+      );
+      setMessages((current) => mergeMessages(current, [saved]));
+      setReplyingTo(null);
+      await refreshConversations();
+    } catch (error) {
+      console.error('[Chat] Falha ao enviar figurinha:', error);
+      showError('Não foi possível enviar a figurinha.');
+    } finally {
+      sendingRef.current = false;
+    }
+  };
+
   const handleToggleReaction = async (messageId: string, emoji: string) => {
     try {
       await toggleChatMessageReaction(messageId, emoji);
@@ -1030,6 +1323,59 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
       showError('Não foi possível atualizar a reação.');
     }
   };
+
+  const visibleConversations = filterConversations(conversations, listFilter, listSearch);
+  const unreadConversations = conversations.filter((item) => item.unreadCount > 0).length;
+  const timeline = buildTimeline(messages);
+  const isGroup = selected?.conversationType === 'group';
+  const conversationFiles = Object.values(attachments).flat();
+  const iconButton =
+    'flex h-9 w-9 items-center justify-center rounded-xl text-stone-500 transition-colors hover:bg-stone-100 hover:text-stone-800';
+
+  const renderAvatar = (
+    conversation: Pick<ChatConversation, 'conversationType' | 'contactId' | 'contactName'>,
+    size = 'h-11 w-11'
+  ) => (
+    <span
+      className={`relative flex ${size} shrink-0 items-center justify-center rounded-full font-bold ${
+        conversation.conversationType === 'group'
+          ? 'bg-amber-100 text-amber-800'
+          : `bg-emerald-100 text-emerald-800 ${avatarRing(conversation.contactId)}`
+      }`}
+    >
+      {conversation.conversationType === 'group' ? (
+        <Users className="h-5 w-5" />
+      ) : conversation.contactId && avatarUrls[conversation.contactId] ? (
+        <img
+          src={avatarUrls[conversation.contactId]}
+          alt=""
+          className="h-full w-full rounded-full object-cover"
+        />
+      ) : (
+        conversation.contactName.slice(0, 1).toUpperCase()
+      )}
+      {conversation.contactId && onlineUserIds.has(conversation.contactId) && (
+        <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white bg-emerald-500" />
+      )}
+    </span>
+  );
+
+  const renderBody = (body: string) =>
+    splitLinks(body).map((part, index) =>
+      'url' in part ? (
+        <a
+          key={index}
+          href={part.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="break-all underline underline-offset-2"
+        >
+          {part.text}
+        </a>
+      ) : (
+        <React.Fragment key={index}>{part.text}</React.Fragment>
+      )
+    );
 
   return (
     <div className="chat-trigger relative">
@@ -1054,83 +1400,111 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
           role="dialog"
           aria-modal="true"
           tabIndex={-1}
-          className="fixed inset-0 z-[10000] flex bg-white sm:inset-auto sm:right-4 sm:top-16 sm:h-[min(720px,calc(100vh-5rem))] sm:w-[min(860px,calc(100vw-2rem))] sm:overflow-hidden sm:rounded-2xl sm:border sm:border-stone-200 sm:shadow-2xl"
+          className={`fixed z-[10000] flex overflow-hidden bg-white ${
+            expanded
+              ? 'inset-0 sm:inset-4 sm:rounded-3xl sm:border sm:border-stone-200 sm:shadow-2xl'
+              : 'inset-0 sm:inset-auto sm:right-4 sm:top-16 sm:h-[min(760px,calc(100vh-5rem))] sm:w-[min(1040px,calc(100vw-2rem))] sm:rounded-3xl sm:border sm:border-stone-200 sm:shadow-2xl'
+          }`}
           aria-label="Chat interno"
         >
           <aside
-            className={`${selected && !showContacts ? 'hidden sm:flex' : 'flex'} w-full flex-col border-r border-stone-200 sm:w-80`}
+            className={`${selected && !showContacts ? 'hidden sm:flex' : 'flex'} w-full flex-col border-r border-stone-200 bg-stone-50/70 sm:w-[340px] sm:shrink-0`}
           >
-            <div className="flex h-16 items-center justify-between border-b border-stone-200 px-4">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void openProfile(currentUser.id)}
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-emerald-100 font-bold text-emerald-700 ${avatarRing(currentUser.id)}`}
-                  aria-label="Abrir meu perfil"
-                >
-                  {avatarUrls[currentUser.id] ? (
-                    <img
-                      src={avatarUrls[currentUser.id]}
-                      alt=""
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    currentUser.name.slice(0, 1).toUpperCase()
-                  )}
-                </button>
-                <div>
-                  <h2 className="font-bold text-stone-900">Chat interno</h2>
-                  <p
-                    className="flex items-center gap-1.5 text-xs text-stone-500"
-                    aria-live="polite"
-                  >
-                    <span
-                      className={`h-2 w-2 rounded-full ${realtimeStatus === 'connected' ? 'bg-emerald-500' : 'animate-pulse bg-amber-500'}`}
-                    />
+            <div className="flex items-center gap-3 px-4 pb-3 pt-4">
+              <button
+                type="button"
+                onClick={() => void openProfile(currentUser.id)}
+                className={`flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-emerald-600 font-bold text-white ${avatarRing(currentUser.id)}`}
+                aria-label="Abrir meu perfil"
+              >
+                {avatarUrls[currentUser.id] ? (
+                  <img
+                    src={avatarUrls[currentUser.id]}
+                    alt=""
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  currentUser.name.slice(0, 1).toUpperCase()
+                )}
+              </button>
+              <div className="min-w-0 flex-1">
+                <h2 className="flex items-center gap-1.5 font-black text-stone-900">
+                  Mensagens
+                  <span
+                    className={`h-2 w-2 rounded-full ${realtimeStatus === 'connected' ? 'bg-emerald-500' : 'animate-pulse bg-amber-500'}`}
+                    title={realtimeStatus === 'connected' ? 'Em tempo real' : 'Reconectando...'}
+                    aria-hidden
+                  />
+                  <span className="sr-only" aria-live="polite">
                     {realtimeStatus === 'connected' ? 'Em tempo real' : 'Reconectando...'}
-                  </p>
+                  </span>
+                </h2>
+                <div className="flex min-w-0 items-center gap-2">
                   <select
                     aria-label="Meu status no chat"
                     value={ownStatus}
                     onChange={(event) =>
                       void changeOwnStatus(event.target.value as ChatPresenceStatus)
                     }
-                    className="mt-1 max-w-32 bg-transparent text-xs font-medium text-stone-600 outline-none"
+                    className="max-w-32 bg-transparent text-xs font-semibold text-emerald-700 outline-none"
                   >
                     <option value="available">Disponível</option>
                     <option value="busy">Ocupado</option>
                     <option value="away">Ausente</option>
                     <option value="do_not_disturb">Não perturbe</option>
                   </select>
+                  {realtimeStatus !== 'connected' && (
+                    <span className="truncate text-[11px] text-amber-700" aria-hidden>
+                      reconectando…
+                    </span>
+                  )}
                 </div>
               </div>
-              <div className="flex gap-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowContacts(true);
-                    setCreatingGroup(false);
-                    setSearch('');
-                  }}
-                  className="rounded-lg p-2 text-stone-500 hover:bg-stone-100"
-                  aria-label="Nova conversa"
-                >
-                  <Plus className="h-5 w-5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={closeChat}
-                  className="rounded-lg p-2 text-stone-500 hover:bg-stone-100"
-                  aria-label="Fechar chat"
-                >
-                  <X className="h-5 w-5" />
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowContacts(true);
+                  setCreatingGroup(false);
+                  setSearch('');
+                }}
+                className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-sm hover:bg-emerald-700"
+                aria-label="Nova conversa"
+              >
+                <Plus className="h-5 w-5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setExpanded((value) => !value)}
+                className={`hidden sm:flex ${iconButton}`}
+                aria-label={expanded ? 'Reduzir chat' : 'Expandir chat'}
+                title={expanded ? 'Reduzir' : 'Tela cheia'}
+              >
+                {expanded ? <Minimize2 className="h-5 w-5" /> : <Maximize2 className="h-5 w-5" />}
+              </button>
+              <button
+                type="button"
+                onClick={closeChat}
+                className={`${iconButton} sm:hidden`}
+                aria-label="Fechar chat"
+              >
+                <X className="h-5 w-5" />
+              </button>
             </div>
+
+            {notificationPermission === 'default' && (
+              <button
+                type="button"
+                onClick={() => void requestNotifications()}
+                className="mx-4 mb-2 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-left text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+              >
+                <Bell className="h-4 w-4 shrink-0" />
+                Ativar avisos de mensagens novas neste navegador
+              </button>
+            )}
 
             {showContacts ? (
               <>
-                <div className="border-b border-stone-200 p-3">
+                <div className="border-b border-stone-200 px-4 pb-3">
                   <button
                     type="button"
                     onClick={() => setShowContacts(false)}
@@ -1138,7 +1512,7 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
                   >
                     <ArrowLeft className="h-4 w-4" /> Conversas
                   </button>
-                  <label className="flex items-center gap-2 rounded-xl border border-stone-200 px-3 py-2">
+                  <label className="flex items-center gap-2 rounded-xl bg-white px-3 py-2 ring-1 ring-stone-200 focus-within:ring-emerald-400">
                     <Search className="h-4 w-4 text-stone-400" />
                     <input
                       value={search}
@@ -1153,7 +1527,7 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
                       setCreatingGroup((value) => !value);
                       setGroupMembers([]);
                     }}
-                    className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-200 px-3 py-2 text-sm font-semibold text-emerald-700 hover:bg-emerald-50"
+                    className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-white px-3 py-2 text-sm font-semibold text-emerald-700 hover:bg-emerald-50"
                   >
                     <Users className="h-4 w-4" />{' '}
                     {creatingGroup ? 'Conversa individual' : 'Criar grupo'}
@@ -1181,24 +1555,16 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
                             : [...current, contact.id]
                         );
                       }}
-                      className="flex w-full items-center gap-3 rounded-xl p-3 text-left hover:bg-stone-100"
+                      className="flex w-full items-center gap-3 rounded-2xl p-2.5 text-left hover:bg-white"
                     >
-                      <span
-                        className={`relative flex h-10 w-10 items-center justify-center rounded-full bg-emerald-100 font-bold text-emerald-700 ${avatarRing(contact.id)}`}
-                      >
-                        {avatarUrls[contact.id] ? (
-                          <img
-                            src={avatarUrls[contact.id]}
-                            alt=""
-                            className="h-full w-full rounded-full object-cover"
-                          />
-                        ) : (
-                          contact.name.slice(0, 1).toUpperCase()
-                        )}
-                        {onlineUserIds.has(contact.id) && (
-                          <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white bg-emerald-500" />
-                        )}
-                      </span>
+                      {renderAvatar(
+                        {
+                          conversationType: 'direct',
+                          contactId: contact.id,
+                          contactName: contact.name,
+                        },
+                        'h-10 w-10'
+                      )}
                       <span className="min-w-0">
                         <span className="block truncate text-sm font-semibold">{contact.name}</span>
                         <span className="block truncate text-xs text-stone-500">
@@ -1207,7 +1573,7 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
                       </span>
                       {creatingGroup && (
                         <span
-                          className={`ml-auto h-5 w-5 rounded border ${groupMembers.includes(contact.id) ? 'border-emerald-600 bg-emerald-600' : 'border-stone-300'}`}
+                          className={`ml-auto flex h-5 w-5 items-center justify-center rounded border ${groupMembers.includes(contact.id) ? 'border-emerald-600 bg-emerald-600' : 'border-stone-300'}`}
                         >
                           {groupMembers.includes(contact.id) && (
                             <CheckCheck className="h-4 w-4 text-white" />
@@ -1236,7 +1602,130 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
                 )}
               </>
             ) : (
-              <div className="flex-1 overflow-y-auto p-2">
+              <>
+                <div className="space-y-2.5 px-4 pb-2">
+                  <label className="flex items-center gap-2 rounded-xl bg-white px-3 py-2 ring-1 ring-stone-200 focus-within:ring-emerald-400">
+                    <Search className="h-4 w-4 text-stone-400" />
+                    <input
+                      value={listSearch}
+                      onChange={(event) => setListSearch(event.target.value)}
+                      aria-label="Buscar conversas"
+                      className="min-w-0 flex-1 border-0 bg-transparent text-sm outline-none"
+                      placeholder="Buscar conversas"
+                    />
+                  </label>
+                  {!showArchived && (
+                    <div className="flex gap-1.5 overflow-x-auto text-xs font-bold" role="tablist">
+                      {(
+                        [
+                          ['todas', 'Todas'],
+                          [
+                            'nao-lidas',
+                            `Não lidas${unreadConversations ? ` ${unreadConversations}` : ''}`,
+                          ],
+                          ['grupos', 'Grupos'],
+                          ['fixadas', 'Fixadas'],
+                        ] as const
+                      ).map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          role="tab"
+                          aria-selected={listFilter === id}
+                          onClick={() => setListFilter(id)}
+                          className={`whitespace-nowrap rounded-full px-3 py-1.5 ${
+                            listFilter === id
+                              ? 'bg-stone-900 text-white'
+                              : 'bg-white text-stone-600 ring-1 ring-stone-200 hover:bg-stone-100'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
+                  {loadingList ? (
+                    <div className="flex justify-center p-8">
+                      <Loader2 className="h-5 w-5 animate-spin" />
+                    </div>
+                  ) : visibleConversations.length === 0 ? (
+                    <div className="p-8 text-center text-sm text-stone-500">
+                      <Users className="mx-auto mb-3 h-8 w-8 text-stone-300" />
+                      {showArchived
+                        ? 'Nenhuma conversa arquivada.'
+                        : conversations.length === 0
+                          ? 'Nenhuma conversa ainda.'
+                          : 'Nenhuma conversa neste filtro.'}
+                    </div>
+                  ) : (
+                    visibleConversations.map((conversation) => {
+                      const active = selected?.conversationId === conversation.conversationId;
+                      const unread = conversation.unreadCount > 0;
+                      const mineLast = conversation.lastMessageSenderId === currentUser.id;
+                      return (
+                        <div
+                          key={conversation.conversationId}
+                          className={`flex items-center gap-1 rounded-2xl ${active ? 'bg-emerald-50 ring-1 ring-emerald-200' : 'hover:bg-white'}`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => void openConversation(conversation)}
+                            className="flex min-w-0 flex-1 items-center gap-3 p-2.5 text-left"
+                          >
+                            {renderAvatar(conversation)}
+                            <span className="min-w-0 flex-1">
+                              <span className="flex items-center justify-between gap-2">
+                                <span
+                                  className={`truncate text-sm text-stone-900 ${unread ? 'font-black' : 'font-semibold'}`}
+                                >
+                                  {conversation.contactName}
+                                </span>
+                                <span
+                                  className={`flex shrink-0 items-center gap-1 text-[11px] ${unread ? 'font-bold text-emerald-700' : 'text-stone-400'}`}
+                                >
+                                  {conversation.pinnedAt && (
+                                    <Pin
+                                      className="h-3 w-3 text-emerald-600"
+                                      aria-label="Conversa fixada"
+                                    />
+                                  )}
+                                  {isMuted(conversation) && (
+                                    <BellOff className="h-3 w-3" aria-label="Conversa silenciada" />
+                                  )}
+                                  {listTimeLabel(conversation.lastMessageAt)}
+                                </span>
+                              </span>
+                              <span className="flex items-center justify-between gap-2">
+                                <span className="truncate text-xs text-stone-500">
+                                  {mineLast && conversation.lastMessageBody ? 'Você: ' : ''}
+                                  {previewText(conversation.lastMessageBody) || 'Conversa iniciada'}
+                                </span>
+                                {unread && (
+                                  <span className="rounded-full bg-emerald-600 px-1.5 text-[10px] font-bold text-white">
+                                    {conversation.unreadCount}
+                                  </span>
+                                )}
+                              </span>
+                            </span>
+                          </button>
+                          {showArchived && (
+                            <button
+                              type="button"
+                              onClick={() => void handleRestoreConversation(conversation)}
+                              className={`mr-2 ${iconButton}`}
+                              aria-label="Restaurar conversa"
+                              title="Restaurar conversa"
+                            >
+                              <ArchiveRestore className="h-4 w-4" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={() => {
@@ -1245,7 +1734,7 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
                     selectedRef.current = null;
                     setLoadingList(true);
                   }}
-                  className="mb-2 flex w-full items-center gap-2 rounded-xl border border-stone-200 px-3 py-2 text-sm font-semibold text-stone-600 hover:bg-stone-50"
+                  className="m-3 mt-0 flex items-center justify-center gap-2 rounded-xl py-2 text-xs font-semibold text-stone-500 hover:bg-stone-100"
                   aria-label={showArchived ? 'Ver conversas ativas' : 'Ver conversas arquivadas'}
                 >
                   {showArchived ? (
@@ -1255,81 +1744,7 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
                   )}
                   {showArchived ? 'Voltar às conversas' : 'Conversas arquivadas'}
                 </button>
-                {loadingList ? (
-                  <div className="flex justify-center p-8">
-                    <Loader2 className="h-5 w-5 animate-spin" />
-                  </div>
-                ) : conversations.length === 0 ? (
-                  <div className="p-8 text-center text-sm text-stone-500">
-                    <Users className="mx-auto mb-3 h-8 w-8 text-stone-300" />
-                    {showArchived ? 'Nenhuma conversa arquivada.' : 'Nenhuma conversa ainda.'}
-                  </div>
-                ) : (
-                  conversations.map((conversation) => (
-                    <button
-                      key={conversation.conversationId}
-                      type="button"
-                      onClick={() =>
-                        showArchived
-                          ? void handleRestoreConversation(conversation)
-                          : void openConversation(conversation)
-                      }
-                      className={`flex w-full gap-3 rounded-xl p-3 text-left ${selected?.conversationId === conversation.conversationId ? 'bg-emerald-50' : 'hover:bg-stone-100'}`}
-                    >
-                      <span
-                        className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-stone-200 font-bold text-stone-700 ${avatarRing(conversation.contactId)}`}
-                      >
-                        {conversation.conversationType === 'group' ? (
-                          <Users className="h-5 w-5" />
-                        ) : conversation.contactId && avatarUrls[conversation.contactId] ? (
-                          <img
-                            src={avatarUrls[conversation.contactId]}
-                            alt=""
-                            className="h-full w-full rounded-full object-cover"
-                          />
-                        ) : (
-                          conversation.contactName.slice(0, 1).toUpperCase()
-                        )}
-                        {conversation.contactId && onlineUserIds.has(conversation.contactId) && (
-                          <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white bg-emerald-500" />
-                        )}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-center justify-between gap-2">
-                          <span className="truncate text-sm font-semibold">
-                            {conversation.contactName}
-                          </span>
-                          <span className="flex shrink-0 items-center gap-1 text-[10px] text-stone-400">
-                            {conversation.pinnedAt && (
-                              <Pin
-                                className="h-3 w-3 text-emerald-600"
-                                aria-label="Conversa fixada"
-                              />
-                            )}
-                            {isMuted(conversation) && (
-                              <BellOff className="h-3 w-3" aria-label="Conversa silenciada" />
-                            )}
-                            {showArchived && (
-                              <ArchiveRestore className="h-3 w-3" aria-label="Restaurar conversa" />
-                            )}
-                            {formatChatTime(conversation.lastMessageAt)}
-                          </span>
-                        </span>
-                        <span className="flex items-center justify-between gap-2">
-                          <span className="truncate text-xs text-stone-500">
-                            {conversation.lastMessageBody || 'Conversa iniciada'}
-                          </span>
-                          {conversation.unreadCount > 0 && (
-                            <span className="rounded-full bg-emerald-600 px-1.5 text-[10px] font-bold text-white">
-                              {conversation.unreadCount}
-                            </span>
-                          )}
-                        </span>
-                      </span>
-                    </button>
-                  ))
-                )}
-              </div>
+              </>
             )}
           </aside>
 
@@ -1338,103 +1753,145 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
           >
             {selected ? (
               <>
-                <header className="flex h-16 items-center gap-3 border-b border-stone-200 px-4">
+                <header className="relative flex items-center gap-2 border-b border-stone-200 px-3 py-2.5 sm:px-4">
                   <button
                     type="button"
                     onClick={() => setSelected(null)}
-                    className="rounded-lg p-2 sm:hidden"
+                    className={`${iconButton} sm:hidden`}
                     aria-label="Voltar às conversas"
                   >
                     <ArrowLeft className="h-5 w-5" />
                   </button>
+                  {renderAvatar(selected, 'h-10 w-10')}
                   <button
                     type="button"
-                    onClick={() => selected.contactId && void openProfile(selected.contactId)}
-                    disabled={!selected.contactId}
-                    className="min-w-0 flex-1 text-left disabled:cursor-default"
-                    title={selected.contactId ? 'Ver perfil e dados de contato' : undefined}
+                    onClick={() =>
+                      selected.contactId
+                        ? void openProfile(selected.contactId)
+                        : setShowDetails((value) => !value)
+                    }
+                    className="min-w-0 flex-1 text-left"
+                    title={selected.contactId ? 'Ver perfil e dados de contato' : 'Ver detalhes'}
                   >
-                    <h3 className="truncate font-bold">{selected.contactName}</h3>
+                    <h3 className="truncate font-black text-stone-900">{selected.contactName}</h3>
                     <p className="truncate text-xs text-stone-500">
-                      {selected.conversationType === 'group'
-                        ? `${selected.memberCount} participantes`
-                        : `${onlineUserIds.has(selected.contactId ?? '') ? 'Online' : 'Offline'} · ${selected.contactNickname || selected.contactRole}`}
+                      {typingUserIds.size > 0
+                        ? 'digitando…'
+                        : isGroup
+                          ? `${selected.memberCount} participantes`
+                          : `${onlineUserIds.has(selected.contactId ?? '') ? 'Online' : 'Offline'} · ${selected.contactNickname || selected.contactRole}`}
                     </p>
                   </button>
-                  {selected.contactId && (
+                  {selected.archivedAt && (
                     <button
                       type="button"
-                      onClick={() => void openProfile(selected.contactId!)}
-                      className="rounded-lg p-2 text-stone-500 hover:bg-stone-100"
-                      aria-label="Ver perfil"
+                      onClick={() => void handleRestoreConversation(selected)}
+                      className="hidden items-center gap-1.5 rounded-xl border border-stone-200 px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-stone-50 sm:flex"
                     >
-                      <UserRound className="h-5 w-5" />
+                      <ArchiveRestore className="h-4 w-4" /> Restaurar
                     </button>
                   )}
-                  {selected.conversationType === 'group' && (
-                    <button
-                      type="button"
-                      onClick={() => void openGroupSettings()}
-                      className="rounded-lg p-2 text-stone-500 hover:bg-stone-100"
-                      aria-label="Gerenciar grupo"
-                      title="Gerenciar grupo"
-                    >
-                      <Settings className="h-5 w-5" />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => void handleTogglePin(selected)}
-                    className={`rounded-lg p-2 hover:bg-stone-100 ${selected.pinnedAt ? 'bg-emerald-50 text-emerald-700' : 'text-stone-500'}`}
-                    aria-label={selected.pinnedAt ? 'Desafixar conversa' : 'Fixar conversa'}
-                    title={selected.pinnedAt ? 'Desafixar conversa' : 'Fixar conversa'}
-                  >
-                    <Pin className="h-5 w-5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleToggleMute(selected)}
-                    className={`rounded-lg p-2 hover:bg-stone-100 ${isMuted(selected) ? 'bg-amber-50 text-amber-700' : 'text-stone-500'}`}
-                    aria-label={isMuted(selected) ? 'Ativar notificações' : 'Silenciar por 8 horas'}
-                    title={isMuted(selected) ? 'Ativar notificações' : 'Silenciar por 8 horas'}
-                  >
-                    {isMuted(selected) ? (
-                      <BellOff className="h-5 w-5" />
-                    ) : (
-                      <Bell className="h-5 w-5" />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleArchiveConversation(selected)}
-                    className="rounded-lg p-2 text-stone-500 hover:bg-stone-100"
-                    aria-label="Arquivar conversa"
-                    title="Arquivar conversa"
-                  >
-                    <Archive className="h-5 w-5" />
-                  </button>
                   <button
                     type="button"
                     onClick={() => setShowMessageSearch((value) => !value)}
-                    className={`rounded-lg p-2 hover:bg-stone-100 ${showMessageSearch ? 'bg-emerald-50 text-emerald-700' : 'text-stone-500'}`}
+                    className={`${iconButton} ${showMessageSearch ? 'bg-emerald-50 text-emerald-700' : ''}`}
                     aria-label="Pesquisar mensagens"
                     title="Pesquisar mensagens"
                   >
                     <Search className="h-5 w-5" />
                   </button>
+                  {selected.contactId && (
+                    <button
+                      type="button"
+                      onClick={() => void openProfile(selected.contactId!)}
+                      className={`hidden sm:flex ${iconButton}`}
+                      aria-label="Ver perfil"
+                    >
+                      <UserRound className="h-5 w-5" />
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => setConfirmConversationDeletion(true)}
-                    className="rounded-lg p-2 text-stone-500 hover:bg-red-50 hover:text-red-600"
-                    aria-label="Excluir conversa"
-                    title="Excluir conversa"
+                    onClick={() => setShowMoreMenu((value) => !value)}
+                    className={`${iconButton} sm:hidden`}
+                    aria-label="Mais opções"
+                    aria-expanded={showMoreMenu}
                   >
-                    <Trash2 className="h-5 w-5" />
+                    <MoreHorizontal className="h-5 w-5" />
+                  </button>
+                  <div
+                    onClick={() => setShowMoreMenu(false)}
+                    className={`${showMoreMenu ? 'absolute right-2 top-full z-30 mt-1 flex rounded-2xl bg-white p-1.5 shadow-xl ring-1 ring-stone-200' : 'hidden'} gap-1 sm:static sm:mt-0 sm:flex sm:bg-transparent sm:p-0 sm:shadow-none sm:ring-0`}
+                  >
+                    {isGroup && (
+                      <button
+                        type="button"
+                        onClick={() => void openGroupSettings()}
+                        className={iconButton}
+                        aria-label="Gerenciar grupo"
+                        title="Gerenciar grupo"
+                      >
+                        <Settings className="h-5 w-5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void handleTogglePin(selected)}
+                      className={`${iconButton} ${selected.pinnedAt ? 'bg-emerald-50 text-emerald-700' : ''}`}
+                      aria-label={selected.pinnedAt ? 'Desafixar conversa' : 'Fixar conversa'}
+                      title={selected.pinnedAt ? 'Desafixar conversa' : 'Fixar conversa'}
+                    >
+                      <Pin className="h-5 w-5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleMute(selected)}
+                      className={`${iconButton} ${isMuted(selected) ? 'bg-amber-50 text-amber-700' : ''}`}
+                      aria-label={
+                        isMuted(selected) ? 'Ativar notificações' : 'Silenciar por 8 horas'
+                      }
+                      title={isMuted(selected) ? 'Ativar notificações' : 'Silenciar por 8 horas'}
+                    >
+                      {isMuted(selected) ? (
+                        <BellOff className="h-5 w-5" />
+                      ) : (
+                        <Bell className="h-5 w-5" />
+                      )}
+                    </button>
+                    {!selected.archivedAt && (
+                      <button
+                        type="button"
+                        onClick={() => void handleArchiveConversation(selected)}
+                        className={iconButton}
+                        aria-label="Arquivar conversa"
+                        title="Arquivar conversa"
+                      >
+                        <Archive className="h-5 w-5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setConfirmConversationDeletion(true)}
+                      className={`${iconButton} hover:bg-red-50 hover:text-red-600`}
+                      aria-label="Excluir conversa"
+                      title="Excluir conversa"
+                    >
+                      <Trash2 className="h-5 w-5" />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowDetails((value) => !value)}
+                    className={`hidden xl:flex ${iconButton} ${showDetails ? 'bg-stone-100 text-stone-800' : ''}`}
+                    aria-label={showDetails ? 'Ocultar detalhes' : 'Mostrar detalhes'}
+                    title="Detalhes da conversa"
+                  >
+                    <FileText className="h-5 w-5" />
                   </button>
                   <button
                     type="button"
                     onClick={closeChat}
-                    className="rounded-lg p-2 text-stone-500 hover:bg-stone-100"
+                    className={`hidden sm:flex ${iconButton}`}
                     aria-label="Fechar chat"
                   >
                     <X className="h-5 w-5" />
@@ -1471,7 +1928,7 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
                               className="w-full rounded-lg px-3 py-2 text-left hover:bg-stone-100"
                             >
                               <span className="block truncate text-sm text-stone-800">
-                                {result.body}
+                                {previewText(result.body)}
                               </span>
                               <span className="text-[10px] text-stone-400">
                                 {formatChatTime(result.createdAt)}
@@ -1483,434 +1940,716 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
                     )}
                   </div>
                 )}
-                <div className="flex-1 overflow-y-auto bg-stone-50 p-4">
-                  {hasOlder && (
-                    <button
-                      type="button"
-                      onClick={() => void loadOlder()}
-                      disabled={loadingOlder}
-                      className="mx-auto mb-4 block text-xs font-semibold text-emerald-700 disabled:opacity-50"
+                <div className="flex min-h-0 flex-1">
+                  <div className="relative flex min-w-0 flex-1 flex-col">
+                    <div
+                      ref={scrollRef}
+                      onScroll={handleMessagesScroll}
+                      className="flex-1 overflow-y-auto bg-stone-50 bg-[radial-gradient(circle_at_1px_1px,#e7e5e4_1px,transparent_0)] bg-[length:18px_18px] px-3 py-4 sm:px-6"
                     >
-                      {loadingOlder ? 'Carregando...' : 'Carregar mensagens anteriores'}
-                    </button>
-                  )}
-                  {loadingMessages ? (
-                    <div className="flex justify-center p-8">
-                      <Loader2 className="h-5 w-5 animate-spin" />
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      {messages.map((message) => {
-                        const mine = message.senderId === currentUser.id;
-                        const deleted = Boolean(message.deletedAt);
-                        const canEdit =
-                          mine &&
-                          !deleted &&
-                          Date.now() - new Date(message.createdAt).getTime() <= 15 * 60 * 1000;
-                        return (
-                          <div
-                            key={message.id}
-                            id={`chat-message-${message.id}`}
-                            className={`flex ${mine ? 'justify-end' : 'justify-start'}`}
-                          >
-                            <div
-                              className={`group relative max-w-[85%] rounded-2xl px-3 py-2 text-sm shadow-sm ${deleted ? 'border border-stone-200 bg-stone-100 text-stone-500' : mine ? 'rounded-br-sm bg-emerald-600 text-white' : 'rounded-bl-sm border border-stone-200 bg-white text-stone-800'}`}
-                            >
-                              {editingMessageId === message.id ? (
-                                <div className="min-w-56 space-y-2">
-                                  <textarea
-                                    aria-label="Editar mensagem"
-                                    value={editDraft}
-                                    maxLength={4000}
-                                    onChange={(event) => setEditDraft(event.target.value)}
-                                    onKeyDown={(event) => {
-                                      if (event.key === 'Escape') cancelEditMessage();
-                                      if (event.key === 'Enter' && !event.shiftKey) {
-                                        event.preventDefault();
-                                        void handleEditMessage(message.id);
-                                      }
-                                    }}
-                                    className="max-h-32 min-h-16 w-full resize-y rounded-lg border border-emerald-300 bg-white px-2 py-1.5 text-stone-900 outline-none"
-                                  />
-                                  <div className="flex justify-end gap-2 text-xs">
-                                    <button
-                                      type="button"
-                                      onClick={cancelEditMessage}
-                                      className="rounded px-2 py-1 text-stone-600 hover:bg-stone-100"
-                                    >
-                                      Cancelar
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleEditMessage(message.id)}
-                                      disabled={!editDraft.trim() || messageActionId === message.id}
-                                      className="rounded bg-emerald-700 px-2 py-1 font-semibold text-white disabled:opacity-50"
-                                    >
-                                      Salvar
-                                    </button>
-                                  </div>
+                      {hasOlder && (
+                        <button
+                          type="button"
+                          onClick={() => void loadOlder()}
+                          disabled={loadingOlder}
+                          className="mx-auto mb-4 block rounded-full bg-white px-3 py-1 text-xs font-semibold text-emerald-700 shadow-sm ring-1 ring-stone-200 disabled:opacity-50"
+                        >
+                          {loadingOlder ? 'Carregando...' : 'Carregar mensagens anteriores'}
+                        </button>
+                      )}
+                      {loadingMessages ? (
+                        <div className="flex justify-center p-8">
+                          <Loader2 className="h-5 w-5 animate-spin" />
+                        </div>
+                      ) : messages.length === 0 ? (
+                        <div className="flex h-full flex-col items-center justify-center text-center text-sm text-stone-500">
+                          <span className="mb-2 text-4xl">👋</span>
+                          Diga olá para {selected.contactName}!
+                        </div>
+                      ) : (
+                        <div>
+                          {timeline.map((item) => {
+                            if (item.type === 'day')
+                              return (
+                                <div key={item.key} className="my-4 flex justify-center">
+                                  <span className="rounded-full bg-white px-3 py-1 text-[11px] font-bold text-stone-500 shadow-sm ring-1 ring-stone-200">
+                                    {item.label}
+                                  </span>
                                 </div>
-                              ) : (
-                                <>
-                                  {(deleted || message.body !== '📎 Anexo') && (
-                                    <>
-                                      {!deleted && message.replyPreviewBody && (
+                              );
+                            const { message, first, last } = item;
+                            const mine = message.senderId === currentUser.id;
+                            const deleted = Boolean(message.deletedAt);
+                            const sticker = deleted ? null : stickerFromBody(message.body);
+                            const canEdit =
+                              mine &&
+                              !deleted &&
+                              !sticker &&
+                              Date.now() - new Date(message.createdAt).getTime() <= 15 * 60 * 1000;
+                            const receipt = receipts[message.id];
+                            const senderName = memberNames[message.senderId];
+                            const showSender = isGroup && !mine && first;
+                            const bubble = sticker
+                              ? 'bg-transparent'
+                              : deleted
+                                ? 'border border-stone-200 bg-stone-100 text-stone-500'
+                                : mine
+                                  ? `bg-emerald-600 text-white ${last ? 'rounded-br-md' : ''}`
+                                  : `bg-white text-stone-800 ring-1 ring-stone-200 ${last ? 'rounded-bl-md' : ''}`;
+                            return (
+                              <div
+                                key={message.id}
+                                id={`chat-message-${message.id}`}
+                                className={`flex items-end gap-2 ${mine ? 'justify-end' : 'justify-start'} ${first ? 'mt-3' : 'mt-0.5'}`}
+                              >
+                                {isGroup && !mine && (
+                                  <span className="w-8 shrink-0">
+                                    {last && (
+                                      <span className="flex h-8 w-8 items-center justify-center rounded-full bg-sky-100 text-xs font-bold text-sky-800">
+                                        {(senderName || '?').slice(0, 1).toUpperCase()}
+                                      </span>
+                                    )}
+                                  </span>
+                                )}
+                                <div
+                                  // Focável para mostrar as ações ao tocar no celular (sem hover).
+                                  // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+                                  tabIndex={0}
+                                  className={`group relative max-w-[78%] rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 text-[14px] leading-snug ${sticker ? '' : 'px-3.5 py-2 shadow-sm'} ${bubble}`}
+                                >
+                                  {showSender && senderName && !sticker && (
+                                    <p className="mb-0.5 text-xs font-bold text-sky-700">
+                                      {senderName}
+                                    </p>
+                                  )}
+                                  {editingMessageId === message.id ? (
+                                    <div className="min-w-56 space-y-2">
+                                      <textarea
+                                        aria-label="Editar mensagem"
+                                        value={editDraft}
+                                        maxLength={4000}
+                                        onChange={(event) => setEditDraft(event.target.value)}
+                                        onKeyDown={(event) => {
+                                          if (event.key === 'Escape') cancelEditMessage();
+                                          if (event.key === 'Enter' && !event.shiftKey) {
+                                            event.preventDefault();
+                                            void handleEditMessage(message.id);
+                                          }
+                                        }}
+                                        className="max-h-32 min-h-16 w-full resize-y rounded-lg border border-emerald-300 bg-white px-2 py-1.5 text-stone-900 outline-none"
+                                      />
+                                      <div className="flex justify-end gap-2 text-xs">
                                         <button
                                           type="button"
-                                          onClick={() =>
-                                            message.replyToMessageId &&
-                                            document
-                                              .getElementById(
-                                                `chat-message-${message.replyToMessageId}`
-                                              )
-                                              ?.scrollIntoView({
-                                                behavior: 'smooth',
-                                                block: 'center',
-                                              })
-                                          }
-                                          className={`mb-2 block w-full rounded-lg border-l-4 p-2 text-left text-xs ${mine ? 'border-emerald-200 bg-emerald-700/40 text-emerald-50' : 'border-emerald-500 bg-stone-100 text-stone-600'}`}
-                                          aria-label="Abrir mensagem citada"
+                                          onClick={cancelEditMessage}
+                                          className="rounded px-2 py-1 text-stone-100 hover:bg-emerald-700"
                                         >
-                                          <span className="block font-semibold">
-                                            {message.replyPreviewSenderName ?? 'Mensagem citada'}
-                                          </span>
-                                          <span className="block truncate">
-                                            {message.replyPreviewBody}
-                                          </span>
+                                          Cancelar
                                         </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleEditMessage(message.id)}
+                                          disabled={
+                                            !editDraft.trim() || messageActionId === message.id
+                                          }
+                                          className="rounded bg-white px-2 py-1 font-semibold text-emerald-800 disabled:opacity-50"
+                                        >
+                                          Salvar
+                                        </button>
+                                      </div>
+                                    </div>
+                                  ) : sticker ? (
+                                    <div
+                                      className={`flex w-40 flex-col items-center justify-center rounded-3xl bg-gradient-to-br p-4 text-center shadow-md ${sticker.tone}`}
+                                      role="img"
+                                      aria-label={`Figurinha: ${sticker.text}`}
+                                    >
+                                      <span className="text-5xl leading-none">{sticker.emoji}</span>
+                                      <span className="mt-2 text-base font-black leading-tight">
+                                        {sticker.text}
+                                      </span>
+                                    </div>
+                                  ) : (
+                                    <>
+                                      {(deleted || message.body !== '📎 Anexo') && (
+                                        <>
+                                          {!deleted && message.replyPreviewBody && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                message.replyToMessageId &&
+                                                document
+                                                  .getElementById(
+                                                    `chat-message-${message.replyToMessageId}`
+                                                  )
+                                                  ?.scrollIntoView({
+                                                    behavior: 'smooth',
+                                                    block: 'center',
+                                                  })
+                                              }
+                                              className={`mb-1.5 block w-full rounded-lg border-l-4 px-2 py-1 text-left text-xs ${mine ? 'border-emerald-200 bg-emerald-700/40 text-emerald-50' : 'border-emerald-500 bg-stone-100 text-stone-600'}`}
+                                              aria-label="Abrir mensagem citada"
+                                            >
+                                              <span className="block font-semibold">
+                                                {message.replyPreviewSenderName ??
+                                                  'Mensagem citada'}
+                                              </span>
+                                              <span className="block truncate">
+                                                {previewText(message.replyPreviewBody)}
+                                              </span>
+                                            </button>
+                                          )}
+                                          <p
+                                            className={`whitespace-pre-wrap break-words ${deleted ? 'italic' : ''}`}
+                                          >
+                                            {deleted
+                                              ? 'Mensagem excluída'
+                                              : renderBody(message.body)}
+                                          </p>
+                                        </>
                                       )}
-                                      <p
-                                        className={`whitespace-pre-wrap break-words ${deleted ? 'italic' : ''}`}
-                                      >
-                                        {deleted ? 'Mensagem excluída' : message.body}
-                                      </p>
+                                      {!deleted && (attachments[message.id]?.length ?? 0) > 0 && (
+                                        <div className="mt-2 space-y-1.5">
+                                          {attachments[message.id].map((attachment) =>
+                                            attachment.mimeType.startsWith('image/') &&
+                                            attachment.signedUrl ? (
+                                              <a
+                                                key={attachment.id}
+                                                href={attachment.signedUrl}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                className="block overflow-hidden rounded-lg border border-white/30 bg-white/10"
+                                              >
+                                                <img
+                                                  src={attachment.signedUrl}
+                                                  alt={attachment.fileName}
+                                                  className="max-h-60 w-full object-cover"
+                                                />
+                                                <span className="block truncate px-2 py-1 text-xs">
+                                                  {attachment.fileName}
+                                                </span>
+                                              </a>
+                                            ) : (
+                                              <a
+                                                key={attachment.id}
+                                                href={attachment.signedUrl ?? '#'}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                className={`flex items-center gap-2 rounded-xl p-2 ${mine ? 'bg-emerald-700/40' : 'bg-stone-50 ring-1 ring-stone-200'}`}
+                                              >
+                                                <FileText className="h-7 w-7 shrink-0 text-red-500" />
+                                                <span className="min-w-0 flex-1">
+                                                  <span className="block truncate text-xs font-semibold">
+                                                    {attachment.fileName}
+                                                  </span>
+                                                  <span className="block text-[10px] opacity-75">
+                                                    {formatFileSize(attachment.sizeBytes)}
+                                                  </span>
+                                                </span>
+                                                <Download className="h-4 w-4 shrink-0" />
+                                              </a>
+                                            )
+                                          )}
+                                        </div>
+                                      )}
                                     </>
                                   )}
-                                  {!deleted && (attachments[message.id]?.length ?? 0) > 0 && (
-                                    <div className="mt-2 space-y-1.5">
-                                      {attachments[message.id].map((attachment) =>
-                                        attachment.mimeType.startsWith('image/') &&
-                                        attachment.signedUrl ? (
-                                          <a
-                                            key={attachment.id}
-                                            href={attachment.signedUrl}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                            className="block overflow-hidden rounded-lg border border-white/30 bg-white/10"
-                                          >
-                                            <img
-                                              src={attachment.signedUrl}
-                                              alt={attachment.fileName}
-                                              className="max-h-48 w-full object-cover"
-                                            />
-                                            <span className="block truncate px-2 py-1 text-xs">
-                                              {attachment.fileName}
-                                            </span>
-                                          </a>
-                                        ) : (
-                                          <a
-                                            key={attachment.id}
-                                            href={attachment.signedUrl ?? '#'}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                            className="flex items-center gap-2 rounded-lg border border-white/30 bg-white/10 p-2"
-                                          >
-                                            <FileText className="h-5 w-5 shrink-0" />
-                                            <span className="min-w-0 flex-1">
-                                              <span className="block truncate text-xs font-semibold">
-                                                {attachment.fileName}
-                                              </span>
-                                              <span className="block text-[10px] opacity-75">
-                                                {formatFileSize(attachment.sizeBytes)}
-                                              </span>
-                                            </span>
-                                            <Download className="h-4 w-4 shrink-0" />
-                                          </a>
-                                        )
+                                  {!deleted && editingMessageId !== message.id && (
+                                    <div className="pointer-events-none absolute -top-3 right-2 z-10 flex gap-1 rounded-lg border border-stone-200 bg-white p-1 text-stone-600 opacity-0 shadow-md transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setReplyingTo(message);
+                                          window.setTimeout(() => composerRef.current?.focus(), 0);
+                                        }}
+                                        className="rounded p-1 hover:bg-stone-100"
+                                        aria-label="Responder mensagem"
+                                      >
+                                        <Reply className="h-3.5 w-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setReactionPickerMessageId((current) =>
+                                            current === message.id ? null : message.id
+                                          )
+                                        }
+                                        className="rounded p-1 hover:bg-stone-100"
+                                        aria-label="Reagir à mensagem"
+                                      >
+                                        <SmilePlus className="h-3.5 w-3.5" />
+                                      </button>
+                                      {canEdit && (
+                                        <button
+                                          type="button"
+                                          onClick={() => beginEditMessage(message)}
+                                          className="rounded p-1 hover:bg-stone-100"
+                                          aria-label="Editar mensagem"
+                                        >
+                                          <Pencil className="h-3.5 w-3.5" />
+                                        </button>
+                                      )}
+                                      {mine && (
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteMessageId(message.id)}
+                                          disabled={messageActionId === message.id}
+                                          className="rounded p-1 text-red-600 hover:bg-red-50 disabled:opacity-50"
+                                          aria-label="Excluir mensagem"
+                                        >
+                                          <Trash2 className="h-3.5 w-3.5" />
+                                        </button>
                                       )}
                                     </div>
                                   )}
-                                </>
-                              )}
-                              {!deleted && editingMessageId !== message.id && (
-                                <div className="absolute -top-3 right-2 flex gap-1 rounded-lg border border-stone-200 bg-white p-1 text-stone-600 opacity-80 shadow-md sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setReplyingTo(message);
-                                      window.setTimeout(() => composerRef.current?.focus(), 0);
-                                    }}
-                                    className="rounded p-1 hover:bg-stone-100"
-                                    aria-label="Responder mensagem"
-                                  >
-                                    <Reply className="h-3.5 w-3.5" />
-                                  </button>
-                                  {canEdit && (
-                                    <button
-                                      type="button"
-                                      onClick={() => beginEditMessage(message)}
-                                      className="rounded p-1 hover:bg-stone-100"
-                                      aria-label="Editar mensagem"
+                                  {(last || sticker) && (
+                                    <p
+                                      className={`mt-1 flex items-center justify-end gap-1 text-right text-[10px] ${mine && !deleted && !sticker ? 'text-emerald-100' : 'text-stone-400'}`}
                                     >
-                                      <Pencil className="h-3.5 w-3.5" />
-                                    </button>
+                                      {timeLabel(message.createdAt)}
+                                      {message.editedAt && !deleted && <span>editada</span>}
+                                      {mine &&
+                                        !deleted &&
+                                        (receipt?.fullyRead ? (
+                                          <CheckCheck
+                                            className={`h-3.5 w-3.5 ${sticker ? 'text-sky-600' : 'text-sky-200'}`}
+                                            aria-label="Lida"
+                                          />
+                                        ) : isGroup && (receipt?.readByCount ?? 0) > 0 ? (
+                                          <span className="flex items-center gap-0.5">
+                                            <CheckCheck className="h-3.5 w-3.5" aria-hidden />
+                                            lida por {receipt?.readByCount}
+                                          </span>
+                                        ) : (
+                                          <Check className="h-3.5 w-3.5" aria-label="Enviada" />
+                                        ))}
+                                    </p>
                                   )}
-                                  {mine && (
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleDeleteMessage(message.id)}
-                                      disabled={messageActionId === message.id}
-                                      className="rounded p-1 text-red-600 hover:bg-red-50 disabled:opacity-50"
-                                      aria-label="Excluir mensagem"
+                                  {!deleted && (reactions[message.id]?.length ?? 0) > 0 && (
+                                    <div className="mt-1.5 flex flex-wrap gap-1">
+                                      {reactions[message.id].map((reaction) => (
+                                        <button
+                                          key={reaction.emoji}
+                                          type="button"
+                                          onClick={() =>
+                                            void handleToggleReaction(message.id, reaction.emoji)
+                                          }
+                                          className={`rounded-full border px-1.5 py-0.5 text-xs ${reaction.reactedByMe ? 'border-emerald-400 bg-emerald-50 text-emerald-800' : 'border-stone-200 bg-white text-stone-700'}`}
+                                          aria-label={`${reaction.reactedByMe ? 'Remover' : 'Adicionar'} reação ${reaction.emoji}`}
+                                        >
+                                          {reaction.emoji} {reaction.count}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
+                                  {reactionPickerMessageId === message.id && (
+                                    <div
+                                      className={`absolute bottom-full z-20 mb-2 flex flex-col gap-1 rounded-2xl border border-stone-200 bg-white p-1.5 shadow-xl ${mine ? 'right-0' : 'left-0'}`}
                                     >
-                                      <Trash2 className="h-3.5 w-3.5" />
-                                    </button>
+                                      <div className="flex gap-1">
+                                        {QUICK_REACTIONS.map((emoji) => (
+                                          <button
+                                            key={emoji}
+                                            type="button"
+                                            onClick={() =>
+                                              void handleToggleReaction(message.id, emoji)
+                                            }
+                                            className="rounded-lg p-1 text-lg hover:bg-stone-100"
+                                            aria-label={`Reagir com ${emoji}`}
+                                          >
+                                            {emoji}
+                                          </button>
+                                        ))}
+                                        <button
+                                          type="button"
+                                          onClick={() => setShowAllEmojis((value) => !value)}
+                                          className="rounded-lg px-2 text-xs font-bold text-stone-500 hover:bg-stone-100"
+                                          aria-label="Mais reações"
+                                        >
+                                          <Plus className="h-4 w-4" />
+                                        </button>
+                                      </div>
+                                      {showAllEmojis && (
+                                        <ChatEmojiPicker
+                                          onPick={(emoji) => {
+                                            setShowAllEmojis(false);
+                                            void handleToggleReaction(message.id, emoji);
+                                          }}
+                                        />
+                                      )}
+                                    </div>
                                   )}
                                 </div>
-                              )}
-                              {!deleted && editingMessageId !== message.id && (
+                              </div>
+                            );
+                          })}
+                          {typingUserIds.size > 0 && (
+                            <div
+                              className="mt-3 flex items-center gap-2 text-xs font-medium text-emerald-700"
+                              aria-live="polite"
+                            >
+                              <span className="flex gap-0.5 rounded-full bg-white px-2.5 py-2 shadow-sm ring-1 ring-stone-200">
+                                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-emerald-500" />
+                                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-emerald-500 [animation-delay:120ms]" />
+                                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-emerald-500 [animation-delay:240ms]" />
+                              </span>
+                              {selected.conversationType === 'direct'
+                                ? `${selected.contactName} está digitando…`
+                                : `${typingUserIds.size === 1 ? 'Uma pessoa está' : `${typingUserIds.size} pessoas estão`} digitando…`}
+                            </div>
+                          )}
+                          <div ref={endRef} />
+                        </div>
+                      )}
+                    </div>
+                    {newBelow > 0 && (
+                      <button
+                        type="button"
+                        onClick={scrollToBottom}
+                        className="absolute bottom-36 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1 rounded-full bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-lg"
+                      >
+                        <ChevronDown className="h-4 w-4" />
+                        {newBelow} nova{newBelow > 1 ? 's' : ''} mensage{newBelow > 1 ? 'ns' : 'm'}
+                      </button>
+                    )}
+                    <footer
+                      className={`relative border-t bg-white p-3 ${draggingFile ? 'border-emerald-500 ring-2 ring-inset ring-emerald-400' : 'border-stone-200'}`}
+                      onDragEnter={(event) => {
+                        event.preventDefault();
+                        setDraggingFile(true);
+                      }}
+                      onDragOver={(event) => event.preventDefault()}
+                      onDragLeave={(event) => {
+                        if (!event.currentTarget.contains(event.relatedTarget as Node))
+                          setDraggingFile(false);
+                      }}
+                      onDrop={(event) => {
+                        event.preventDefault();
+                        setDraggingFile(false);
+                        addPendingFiles(Array.from(event.dataTransfer.files));
+                      }}
+                    >
+                      {draggingFile && (
+                        <div className="absolute inset-0 z-20 flex items-center justify-center rounded-xl bg-emerald-50/95 text-sm font-bold text-emerald-800">
+                          Solte os arquivos para anexar
+                        </div>
+                      )}
+                      {pendingFiles.length > 0 && (
+                        <div className="mb-2 flex gap-2 overflow-x-auto pb-1">
+                          {pendingFiles.map((file, index) => (
+                            <div
+                              key={`${file.name}-${file.size}-${index}`}
+                              className="flex max-w-48 shrink-0 items-center gap-2 rounded-lg border border-stone-200 bg-stone-50 px-2 py-1.5 text-xs"
+                            >
+                              <Paperclip className="h-4 w-4 shrink-0 text-emerald-700" />
+                              <span className="min-w-0 flex-1 truncate">{file.name}</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPendingFiles((current) =>
+                                    current.filter((_, itemIndex) => itemIndex !== index)
+                                  )
+                                }
+                                aria-label={`Remover ${file.name}`}
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {showEmojis && (
+                        <div className="mb-2 rounded-2xl border border-stone-200 bg-white p-2 shadow-sm">
+                          <div className="mb-2 flex items-center gap-1 border-b border-stone-100 pb-2">
+                            {(
+                              [
+                                ['emojis', 'Emojis', Smile],
+                                ['figurinhas', 'Figurinhas', Sticker],
+                              ] as const
+                            ).map(([id, label, Icon]) => (
+                              <button
+                                key={id}
+                                type="button"
+                                onClick={() => setEmojiTab(id)}
+                                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold ${emojiTab === id ? 'bg-emerald-100 text-emerald-800' : 'text-stone-500 hover:bg-stone-100'}`}
+                              >
+                                <Icon className="h-4 w-4" /> {label}
+                              </button>
+                            ))}
+                          </div>
+                          {emojiTab === 'figurinhas' ? (
+                            <div className="grid max-h-60 grid-cols-3 gap-2 overflow-y-auto sm:grid-cols-4">
+                              {CHAT_STICKERS.map((sticker) => (
+                                <button
+                                  key={sticker.id}
+                                  type="button"
+                                  onClick={() => void sendSticker(sticker.id)}
+                                  className={`flex flex-col items-center justify-center rounded-2xl bg-gradient-to-br p-2 text-center shadow-sm transition-transform hover:scale-105 ${sticker.tone}`}
+                                  aria-label={`Enviar figurinha ${sticker.text}`}
+                                >
+                                  <span className="text-3xl leading-none">{sticker.emoji}</span>
+                                  <span className="mt-1 text-[11px] font-black leading-tight">
+                                    {sticker.text}
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          ) : showAllEmojis && reactionPickerMessageId === null ? (
+                            <div>
+                              <button
+                                type="button"
+                                onClick={() => setShowAllEmojis(false)}
+                                className="mb-2 flex items-center gap-1 text-xs font-bold text-stone-500"
+                              >
+                                <ArrowLeft className="h-3.5 w-3.5" /> Favoritos
+                              </button>
+                              <ChatEmojiPicker onPick={insertEmoji} />
+                            </div>
+                          ) : (
+                            <>
+                              <div className="mb-2 flex gap-1 overflow-x-auto pb-1">
+                                {(Object.keys(EMOJI_CATEGORIES) as EmojiCategory[]).map(
+                                  (category) => (
+                                    <button
+                                      key={category}
+                                      type="button"
+                                      onClick={() => setEmojiCategory(category)}
+                                      disabled={
+                                        category === 'recentes' && recentEmojis.length === 0
+                                      }
+                                      className={`whitespace-nowrap rounded-lg px-2 py-1 text-xs font-semibold capitalize ${emojiCategory === category ? 'bg-emerald-100 text-emerald-800' : 'text-stone-500 hover:bg-stone-100'} disabled:opacity-40`}
+                                    >
+                                      {category}
+                                    </button>
+                                  )
+                                )}
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    setReactionPickerMessageId((current) =>
-                                      current === message.id ? null : message.id
-                                    )
-                                  }
-                                  className={`absolute -bottom-3 ${mine ? 'left-2' : 'right-2'} rounded-full border border-stone-200 bg-white p-1 text-stone-500 opacity-80 shadow-sm hover:bg-stone-50 sm:opacity-0 sm:group-hover:opacity-100 sm:focus:opacity-100`}
-                                  aria-label="Reagir à mensagem"
+                                  onClick={() => {
+                                    setReactionPickerMessageId(null);
+                                    setShowAllEmojis(true);
+                                  }}
+                                  className="whitespace-nowrap rounded-lg px-2 py-1 text-xs font-bold text-emerald-700 hover:bg-emerald-50"
                                 >
-                                  <SmilePlus className="h-3.5 w-3.5" />
+                                  Todos os emojis
                                 </button>
-                              )}
-                              <p
-                                className={`mt-1 flex items-center justify-end gap-1 text-right text-[10px] ${mine && !deleted ? 'text-emerald-100' : 'text-stone-400'}`}
-                              >
-                                {formatChatTime(message.createdAt)}
-                                {message.editedAt && !deleted && <span>editada</span>}
-                                {mine && receipts[message.id]?.fullyRead && (
-                                  <Eye className="h-3 w-3" aria-label="Visualizada" />
-                                )}
-                              </p>
-                              {!deleted && (reactions[message.id]?.length ?? 0) > 0 && (
-                                <div className="mt-1.5 flex flex-wrap gap-1">
-                                  {reactions[message.id].map((reaction) => (
-                                    <button
-                                      key={reaction.emoji}
-                                      type="button"
-                                      onClick={() =>
-                                        void handleToggleReaction(message.id, reaction.emoji)
-                                      }
-                                      className={`rounded-full border px-1.5 py-0.5 text-xs ${reaction.reactedByMe ? 'border-emerald-400 bg-emerald-50 text-emerald-800' : 'border-stone-200 bg-white text-stone-700'}`}
-                                      aria-label={`${reaction.reactedByMe ? 'Remover' : 'Adicionar'} reação ${reaction.emoji}`}
-                                    >
-                                      {reaction.emoji} {reaction.count}
-                                    </button>
-                                  ))}
-                                </div>
-                              )}
-                              {reactionPickerMessageId === message.id && (
-                                <div
-                                  className={`absolute bottom-8 z-10 flex gap-1 rounded-xl border border-stone-200 bg-white p-1.5 shadow-xl ${mine ? 'right-0' : 'left-0'}`}
-                                >
-                                  {QUICK_REACTIONS.map((emoji) => (
-                                    <button
-                                      key={emoji}
-                                      type="button"
-                                      onClick={() => void handleToggleReaction(message.id, emoji)}
-                                      className="rounded-lg p-1 text-lg hover:bg-stone-100"
-                                      aria-label={`Reagir com ${emoji}`}
-                                    >
-                                      {emoji}
-                                    </button>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
+                              </div>
+                              <div className="grid max-h-40 grid-cols-8 gap-1 overflow-y-auto sm:grid-cols-10">
+                                {(emojiCategory === 'recentes'
+                                  ? recentEmojis
+                                  : EMOJI_CATEGORIES[emojiCategory]
+                                ).map((emoji) => (
+                                  <button
+                                    key={emoji}
+                                    type="button"
+                                    onClick={() => insertEmoji(emoji)}
+                                    className="rounded-lg p-1.5 text-xl hover:bg-stone-100"
+                                    aria-label={`Adicionar ${emoji}`}
+                                  >
+                                    {emoji}
+                                  </button>
+                                ))}
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      )}
+                      {replyingTo && (
+                        <div className="mb-2 flex items-start gap-2 rounded-xl border-l-4 border-emerald-500 bg-stone-100 px-3 py-2 text-xs text-stone-600">
+                          <Reply className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                          <div className="min-w-0 flex-1">
+                            <span className="block font-semibold text-emerald-700">
+                              Respondendo à mensagem
+                            </span>
+                            <span className="block truncate">{previewText(replyingTo.body)}</span>
                           </div>
-                        );
-                      })}
-                      <div ref={endRef} />
-                    </div>
-                  )}
-                </div>
-                <footer
-                  className={`relative border-t bg-white p-3 ${draggingFile ? 'border-emerald-500 ring-2 ring-inset ring-emerald-400' : 'border-stone-200'}`}
-                  onDragEnter={(event) => {
-                    event.preventDefault();
-                    setDraggingFile(true);
-                  }}
-                  onDragOver={(event) => event.preventDefault()}
-                  onDragLeave={(event) => {
-                    if (!event.currentTarget.contains(event.relatedTarget as Node))
-                      setDraggingFile(false);
-                  }}
-                  onDrop={(event) => {
-                    event.preventDefault();
-                    setDraggingFile(false);
-                    addPendingFiles(Array.from(event.dataTransfer.files));
-                  }}
-                >
-                  {typingUserIds.size > 0 && (
-                    <p className="mb-2 text-xs font-medium text-emerald-700" aria-live="polite">
-                      {selected.conversationType === 'direct'
-                        ? `${selected.contactName} está digitando…`
-                        : `${typingUserIds.size === 1 ? 'Uma pessoa está' : `${typingUserIds.size} pessoas estão`} digitando…`}
-                    </p>
-                  )}
-                  {draggingFile && (
-                    <div className="absolute inset-0 z-20 flex items-center justify-center rounded-xl bg-emerald-50/95 text-sm font-bold text-emerald-800">
-                      Solte os arquivos para anexar
-                    </div>
-                  )}
-                  {pendingFiles.length > 0 && (
-                    <div className="mb-2 flex gap-2 overflow-x-auto pb-1">
-                      {pendingFiles.map((file, index) => (
-                        <div
-                          key={`${file.name}-${file.size}-${index}`}
-                          className="flex max-w-48 shrink-0 items-center gap-2 rounded-lg border border-stone-200 bg-stone-50 px-2 py-1.5 text-xs"
-                        >
-                          <Paperclip className="h-4 w-4 shrink-0 text-emerald-700" />
-                          <span className="min-w-0 flex-1 truncate">{file.name}</span>
                           <button
                             type="button"
-                            onClick={() =>
-                              setPendingFiles((current) =>
-                                current.filter((_, itemIndex) => itemIndex !== index)
-                              )
-                            }
-                            aria-label={`Remover ${file.name}`}
+                            onClick={() => setReplyingTo(null)}
+                            className="rounded p-1 hover:bg-stone-200"
+                            aria-label="Cancelar resposta"
                           >
                             <X className="h-3.5 w-3.5" />
                           </button>
                         </div>
-                      ))}
-                    </div>
-                  )}
-                  {showEmojis && (
-                    <div className="mb-2 rounded-xl border border-stone-200 bg-white p-2 shadow-sm">
-                      <div className="mb-2 flex gap-1 overflow-x-auto border-b border-stone-100 pb-2">
-                        {(Object.keys(EMOJI_CATEGORIES) as EmojiCategory[]).map((category) => (
-                          <button
-                            key={category}
-                            type="button"
-                            onClick={() => setEmojiCategory(category)}
-                            disabled={category === 'recentes' && recentEmojis.length === 0}
-                            className={`whitespace-nowrap rounded-lg px-2 py-1 text-xs font-semibold capitalize ${emojiCategory === category ? 'bg-emerald-100 text-emerald-800' : 'text-stone-500 hover:bg-stone-100'} disabled:opacity-40`}
-                          >
-                            {category}
-                          </button>
-                        ))}
-                      </div>
-                      <div className="grid max-h-36 grid-cols-8 gap-1 overflow-y-auto">
-                        {(emojiCategory === 'recentes'
-                          ? recentEmojis
-                          : EMOJI_CATEGORIES[emojiCategory]
-                        ).map((emoji) => (
-                          <button
-                            key={emoji}
-                            type="button"
-                            onClick={() => insertEmoji(emoji)}
-                            className="rounded-lg p-1.5 text-xl hover:bg-stone-100"
-                            aria-label={`Adicionar ${emoji}`}
-                          >
-                            {emoji}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  {replyingTo && (
-                    <div className="mb-2 flex items-start gap-2 rounded-xl border-l-4 border-emerald-500 bg-stone-100 px-3 py-2 text-xs text-stone-600">
-                      <Reply className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-                      <div className="min-w-0 flex-1">
-                        <span className="block font-semibold text-emerald-700">
-                          Respondendo à mensagem
-                        </span>
-                        <span className="block truncate">{replyingTo.body}</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setReplyingTo(null)}
-                        className="rounded p-1 hover:bg-stone-200"
-                        aria-label="Cancelar resposta"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  )}
-                  <div className="flex items-end gap-2">
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      multiple
-                      className="sr-only"
-                      accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,text/plain,text/csv,.doc,.docx,.xls,.xlsx,.ppt,.pptx"
-                      onChange={(event) => {
-                        addPendingFiles(Array.from(event.target.files ?? []));
-                        event.target.value = '';
-                      }}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="flex h-10 w-10 items-center justify-center rounded-xl text-stone-500 hover:bg-stone-100"
-                      aria-label="Anexar arquivos"
-                    >
-                      <Paperclip className="h-5 w-5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowEmojis((value) => !value)}
-                      className="flex h-10 w-10 items-center justify-center rounded-xl text-stone-500 hover:bg-stone-100"
-                      aria-label="Escolher emoji"
-                    >
-                      <Smile className="h-5 w-5" />
-                    </button>
-                    <textarea
-                      ref={composerRef}
-                      aria-label="Mensagem do chat"
-                      value={draft}
-                      onChange={(event) => handleDraftChange(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter' && !event.shiftKey) {
-                          event.preventDefault();
-                          void handleSend();
-                        }
-                      }}
-                      rows={1}
-                      className="max-h-36 min-h-10 flex-1 resize-none rounded-xl border border-stone-300 px-3 py-2 text-sm leading-5 outline-none transition-[height] focus:border-emerald-500"
-                      placeholder="Digite uma mensagem"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => void handleSend()}
-                      disabled={(!draft.trim() && pendingFiles.length === 0) || uploadingFiles}
-                      className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-600 text-white disabled:bg-stone-300"
-                      aria-label="Enviar mensagem"
-                    >
-                      {uploadingFiles ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <Send className="h-4 w-4" />
                       )}
-                    </button>
+                      <div className="flex items-end gap-1 rounded-2xl bg-stone-50 p-1.5 ring-1 ring-stone-200 focus-within:ring-emerald-400">
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          multiple
+                          className="sr-only"
+                          accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,text/plain,text/csv,.doc,.docx,.xls,.xlsx,.ppt,.pptx"
+                          onChange={(event) => {
+                            addPendingFiles(Array.from(event.target.files ?? []));
+                            event.target.value = '';
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => fileInputRef.current?.click()}
+                          className={iconButton}
+                          aria-label="Anexar arquivos"
+                        >
+                          <Paperclip className="h-5 w-5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowEmojis((value) => !value)}
+                          className={`${iconButton} ${showEmojis ? 'bg-emerald-100 text-emerald-700' : ''}`}
+                          aria-label="Escolher emoji"
+                        >
+                          <Smile className="h-5 w-5" />
+                        </button>
+                        <textarea
+                          ref={composerRef}
+                          aria-label="Mensagem do chat"
+                          value={draft}
+                          onChange={(event) => handleDraftChange(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' && !event.shiftKey) {
+                              event.preventDefault();
+                              void handleSend();
+                            }
+                          }}
+                          rows={1}
+                          className="max-h-36 min-h-9 flex-1 resize-none border-0 bg-transparent px-2 py-2 text-sm leading-5 outline-none transition-[height]"
+                          placeholder="Mensagem"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleSend()}
+                          disabled={(!draft.trim() && pendingFiles.length === 0) || uploadingFiles}
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-sm hover:bg-emerald-700 disabled:bg-stone-300"
+                          aria-label="Enviar mensagem"
+                        >
+                          {uploadingFiles ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <Send className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
+                      {(uploadingFiles || draft.length > 3500) && (
+                        <p className="mt-1 text-right text-[10px] text-stone-400">
+                          {uploadingFiles
+                            ? `Enviando ${pendingFiles.length} arquivo(s)...`
+                            : `${draft.length}/4000`}
+                        </p>
+                      )}
+                    </footer>
                   </div>
-                  <p className="mt-1 text-right text-[10px] text-stone-400">
-                    {uploadingFiles
-                      ? `Enviando ${pendingFiles.length} arquivo(s)...`
-                      : `${draft.length}/4000`}
-                  </p>
-                </footer>
+                  {showDetails && (
+                    <aside className="hidden w-64 shrink-0 overflow-y-auto border-l border-stone-200 p-4 xl:block">
+                      <div className="flex items-center justify-between">
+                        <p className="text-sm font-black text-stone-900">Detalhes</p>
+                        <button
+                          type="button"
+                          onClick={() => setShowDetails(false)}
+                          aria-label="Fechar detalhes"
+                          className="rounded p-1 text-stone-400 hover:bg-stone-100"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                      {isGroup && Object.keys(memberNames).length > 0 && (
+                        <>
+                          <p className="mt-4 text-[11px] font-bold uppercase text-stone-400">
+                            Participantes
+                          </p>
+                          {Object.entries(memberNames).map(([id, name]) => (
+                            <div key={id} className="mt-2 flex items-center gap-2">
+                              {renderAvatar(
+                                { conversationType: 'direct', contactId: id, contactName: name },
+                                'h-8 w-8 text-xs'
+                              )}
+                              <span className="truncate text-xs font-semibold">
+                                {id === currentUser.id ? 'Você' : name}
+                              </span>
+                            </div>
+                          ))}
+                        </>
+                      )}
+                      <p className="mt-5 text-[11px] font-bold uppercase text-stone-400">
+                        Arquivos
+                      </p>
+                      {conversationFiles.length === 0 ? (
+                        <p className="mt-2 text-xs text-stone-400">Nenhum arquivo enviado.</p>
+                      ) : (
+                        conversationFiles.map((file) => (
+                          <a
+                            key={file.id}
+                            href={file.signedUrl ?? '#'}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="mt-2 flex items-center gap-2 rounded-lg bg-stone-50 p-2 text-xs hover:bg-stone-100"
+                          >
+                            <FileText className="h-4 w-4 shrink-0 text-stone-400" />
+                            <span className="truncate">{file.fileName}</span>
+                          </a>
+                        ))
+                      )}
+                    </aside>
+                  )}
+                </div>
               </>
             ) : (
-              <div className="flex flex-1 items-center justify-center text-center text-sm text-stone-500">
-                <div>
-                  <MessageCircle className="mx-auto mb-3 h-10 w-10 text-stone-300" />
-                  <p>Selecione uma conversa para começar.</p>
-                </div>
+              <div className="flex flex-1 flex-col items-center justify-center bg-stone-50 text-center text-sm text-stone-500">
+                <span className="mb-3 flex h-16 w-16 items-center justify-center rounded-3xl bg-emerald-100 text-emerald-700">
+                  <MessageCircle className="h-8 w-8" />
+                </span>
+                <p className="font-bold text-stone-700">Suas conversas</p>
+                <p>Escolha uma conversa ou comece uma nova.</p>
+                <button
+                  type="button"
+                  onClick={closeChat}
+                  className={`absolute right-3 top-3 hidden sm:flex ${iconButton}`}
+                  aria-label="Fechar chat"
+                >
+                  <X className="h-5 w-5" />
+                </button>
               </div>
             )}
           </div>
+          {confirmDeleteMessageId && (
+            <div className="absolute inset-0 z-30 flex items-center justify-center p-4">
+              <button
+                type="button"
+                className="absolute inset-0 cursor-default bg-black/40"
+                onClick={() => setConfirmDeleteMessageId(null)}
+                aria-label="Cancelar exclusão da mensagem"
+              />
+              <div
+                role="alertdialog"
+                aria-modal="true"
+                aria-labelledby="delete-message-title"
+                className="relative w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl"
+              >
+                <h3 id="delete-message-title" className="text-lg font-bold text-stone-900">
+                  Excluir esta mensagem?
+                </h3>
+                <p className="mt-2 text-sm text-stone-600">
+                  Ela será apagada para todos da conversa.
+                </p>
+                <div className="mt-5 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteMessageId(null)}
+                    className="rounded-xl px-4 py-2 text-sm font-semibold text-stone-600 hover:bg-stone-100"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteMessage(confirmDeleteMessageId)}
+                    className="rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-700"
+                  >
+                    Excluir para todos
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
           {showGroupSettings && selected?.conversationType === 'group' && (
             <div className="absolute inset-0 z-20 flex items-center justify-center p-4">
               <button
@@ -2157,7 +2896,7 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
                     <dt className="text-xs font-semibold uppercase text-stone-400">Status</dt>
                     <dd>
                       {onlineUserIds.has(profile.id) ? 'Online' : 'Offline'} ·{' '}
-                      {profile.chatStatusMessage || profile.chatStatus}
+                      {profile.chatStatusMessage || statusLabel(profile.chatStatus)}
                     </dd>
                   </div>
                 </dl>
@@ -2180,4 +2919,3 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
     </div>
   );
 }
-

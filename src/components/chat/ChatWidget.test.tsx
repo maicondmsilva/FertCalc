@@ -189,10 +189,7 @@ describe('ChatWidget resiliente', () => {
       )
     );
     expect(screen.getByText('Em tempo real')).toBeDefined();
-    expect(mocks.recordChatOperationMetric).toHaveBeenCalledWith(
-      'realtime_connection',
-      'success'
-    );
+    expect(mocks.recordChatOperationMetric).toHaveBeenCalledWith('realtime_connection', 'success');
     expect(
       mocks.recordChatOperationMetric.mock.calls.filter(
         ([operation]) => operation === 'realtime_connection'
@@ -338,10 +335,11 @@ describe('ChatWidget resiliente', () => {
       body: '',
       deletedAt: '2026-09-23T10:01:00.000Z',
     });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     await openConversation();
 
     fireEvent.click(screen.getByLabelText('Excluir mensagem'));
+    expect(mocks.deleteChatMessage).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByText('Excluir para todos'));
 
     await waitFor(() => expect(mocks.deleteChatMessage).toHaveBeenCalledWith('message-1'));
     expect(await screen.findByText('Mensagem excluída')).toBeDefined();
@@ -487,5 +485,35 @@ describe('ChatWidget resiliente', () => {
     fireEvent.click(screen.getByLabelText('Remover relatorio.pdf'));
     expect(screen.queryByText('relatorio.pdf')).toBeNull();
   });
-});
 
+  it('envia uma figurinha e mostra a figurinha na conversa', async () => {
+    mocks.sendChatMessage.mockResolvedValue({
+      ...message,
+      id: 'message-2',
+      senderId: currentUser.id,
+      body: '[[figurinha:valeu]]',
+    });
+    await openConversation();
+    fireEvent.click(screen.getByLabelText('Escolher emoji'));
+    fireEvent.click(screen.getByText('Figurinhas'));
+    fireEvent.click(screen.getByLabelText('Enviar figurinha Valeu!'));
+    await waitFor(() =>
+      expect(mocks.sendChatMessage).toHaveBeenCalledWith(
+        'conversation-1',
+        '[[figurinha:valeu]]',
+        expect.any(String),
+        undefined
+      )
+    );
+    expect(await screen.findByLabelText('Figurinha: Valeu!')).toBeDefined();
+  });
+
+  it('confirma a exclusão dentro do chat e permite cancelar', async () => {
+    mocks.listChatMessages.mockResolvedValue([{ ...message, senderId: currentUser.id }]);
+    await openConversation();
+    fireEvent.click(screen.getByLabelText('Excluir mensagem'));
+    fireEvent.click(screen.getByText('Cancelar'));
+    expect(screen.queryByText('Excluir para todos')).toBeNull();
+    expect(mocks.deleteChatMessage).not.toHaveBeenCalled();
+  });
+});
