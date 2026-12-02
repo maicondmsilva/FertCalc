@@ -12,6 +12,8 @@ export interface CommercialWaterfallInput {
   commissionRate?: number;
   taxRate?: number;
   freight?: number;
+  /** Juros elevado: os juros incidem sobre o preço com frete (o frete continua somado no fim). */
+  interestOnFreight?: boolean;
 }
 
 export interface CommercialWaterfallResult {
@@ -39,10 +41,11 @@ export function applyCommercialWaterfall(
   );
   const interestPeriods = Math.max(0, numeric(input.interestDays) / 30);
   const monthlyInterestRate = Math.max(0, numeric(input.monthlyInterestRate)) / 100;
-  const priceAfterInterest = roundMoney(
-    basePrice * Math.pow(1 + monthlyInterestRate, interestPeriods)
-  );
-  const interestValue = roundMoney(priceAfterInterest - basePrice);
+  const interestFactor = Math.pow(1 + monthlyInterestRate, interestPeriods);
+  const freightInInterest = input.interestOnFreight ? numeric(input.freight) : 0;
+  const interestBase = basePrice + freightInInterest;
+  const interestValue = roundMoney(roundMoney(interestBase * interestFactor) - interestBase);
+  const priceAfterInterest = roundMoney(basePrice + interestValue);
   const commissionValue = roundMoney(
     priceAfterInterest * (Math.max(0, numeric(input.commissionRate)) / 100)
   );

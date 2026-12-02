@@ -25,6 +25,7 @@ export interface ProfitabilityForm {
   ddfDays: string;
   interestStartDate: string;
   exemptCurrentMonth: boolean;
+  jurosElevado: boolean;
 }
 
 export interface ProfitabilityContext {
@@ -85,6 +86,7 @@ export function contextFromCalculation(calc: {
       ddfDays: String(factors.ddfDias || 30),
       interestStartDate: factors.interestStartDate || '',
       exemptCurrentMonth: Boolean(factors.exemptCurrentMonth),
+      jurosElevado: Boolean(factors.jurosElevado),
     },
   };
 }
@@ -104,6 +106,7 @@ export function toProfitabilityInput(
     taxRate: parseDecimal(form.taxRate),
     dueDate: form.dueDate || undefined,
     exemptCurrentMonth: form.exemptCurrentMonth,
+    jurosElevado: form.jurosElevado,
     interestStartDate: form.exemptCurrentMonth ? undefined : form.interestStartDate || undefined,
     paymentCondition: form.paymentCondition,
     dataCarregamento: form.loadingDate || undefined,

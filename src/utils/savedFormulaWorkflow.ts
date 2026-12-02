@@ -17,6 +17,7 @@ export type ReportCommercialFactors = Pick<
   | 'dueDate'
   | 'exemptCurrentMonth'
   | 'interestStartDate'
+  | 'jurosElevado'
   | 'paymentCondition'
   | 'dataCarregamento'
   | 'ddfDias'
@@ -82,6 +83,7 @@ export function calculateReportPrice(
     commissionRate: factors.commission,
     taxRate: factors.taxRate,
     freight,
+    interestOnFreight: Boolean(factors.jurosElevado),
   }).finalPrice;
   return isMixedCurrency ? roundMoney(finalPrice / exchangeRate) : finalPrice;
 }

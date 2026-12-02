@@ -1454,6 +1454,9 @@ export default function PricingDetailModal({
                         label="Isenção do mês atual"
                         value={calcFactors?.exemptCurrentMonth ? 'Sim' : 'Não'}
                       />
+                      {calcFactors?.jurosElevado && (
+                        <DetailItem label="Juros elevado" value="Sim" />
+                      )}
                       <DetailItem
                         label="Valor total da fórmula"
                         value={formatPricingSummaryMoney(

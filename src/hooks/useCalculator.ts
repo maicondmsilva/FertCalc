@@ -1821,6 +1821,7 @@ export function useCalculator({
                   dueDate: calculationFactors.dueDate,
                   interestStartDate: calculationFactors.interestStartDate,
                   exemptCurrentMonth: calculationFactors.exemptCurrentMonth,
+                  jurosElevado: calculationFactors.jurosElevado || undefined,
                   paymentCondition: calculationFactors.paymentCondition,
                   dataCarregamento: calculationFactors.dataCarregamento,
                   ddfDias: calculationFactors.ddfDias,

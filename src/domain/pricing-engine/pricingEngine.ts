@@ -142,6 +142,7 @@ export function calculatePricingSummary(
     commissionRate: factors.commission,
     taxRate: factors.taxRate,
     freight: freightType === 'CIF' ? factors.freight : 0,
+    interestOnFreight: Boolean(factors.jurosElevado),
   });
   const toSourceCurrency = (value: number) =>
     useMixedCurrencyWaterfall ? roundMoney(value / exchangeRate) : value;
