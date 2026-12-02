@@ -86,6 +86,24 @@ describe('execucaoCarregamentoService', () => {
     expect(fromMock).not.toHaveBeenCalled();
   });
 
+  it('grava agendamento só com o dia ao meio-dia local', async () => {
+    rpcMock.mockResolvedValue({ data: { id: 'exec-2', status: 'agendado' }, error: null });
+    await createExecucao({
+      carregamento_id: 'car-1',
+      motorista_nome: 'João',
+      placa_veiculo: 'ABC1234',
+      quantidade_agendada: 30,
+      data_agendamento: '2026-12-04',
+      criado_por: 'user-1',
+    });
+    expect(rpcMock).toHaveBeenLastCalledWith(
+      'agendar_execucao_carregamento',
+      expect.objectContaining({
+        p_data_agendamento: new Date(2026, 11, 4, 12, 0).toISOString(),
+      })
+    );
+  });
+
   it('inicia e conclui execução', async () => {
     rpcMock.mockResolvedValue({ data: null, error: null });
     const started = await updateExecucaoStatus('exec-1', 'em_carregamento');

@@ -21,7 +21,6 @@ import {
   Copy,
   ArrowLeftRight,
 } from 'lucide-react';
-import NovoPedidoVendaModal from './NovoPedidoVendaModal';
 import TransferRegionModal from './regions/TransferRegionModal';
 import { useMyRegions } from '../hooks/useMyRegions';
 import { pricingRegionErrorMessage, transferPricingRegion } from '../services/regionService';
@@ -65,6 +64,7 @@ import { getPricingGuaranteeAuthorizationSummary } from '../utils/guaranteeAutho
 
 const HISTORY_PAGE_SIZE = 12;
 const PricingDetailModal = React.lazy(() => import('./PricingDetailModal'));
+const NovoPedidoVendaModal = React.lazy(() => import('./NovoPedidoVendaModal'));
 
 interface HistoryProps {
   onEdit?: (pricing: PricingRecord) => void;
@@ -1275,15 +1275,17 @@ export default function History({ onEdit, currentUser }: HistoryProps) {
         />
       )}
       {showNovoPedido && novoPedidoPricing && (
-        <NovoPedidoVendaModal
-          pricing={novoPedidoPricing}
-          currentUser={currentUser}
-          onClose={() => {
-            setShowNovoPedido(false);
-            setNovoPedidoPricing(null);
-          }}
-          onSuccess={() => loadData()}
-        />
+        <React.Suspense fallback={null}>
+          <NovoPedidoVendaModal
+            pricing={novoPedidoPricing}
+            currentUser={currentUser}
+            onClose={() => {
+              setShowNovoPedido(false);
+              setNovoPedidoPricing(null);
+            }}
+            onSuccess={() => loadData()}
+          />
+        </React.Suspense>
       )}
     </div>
   );

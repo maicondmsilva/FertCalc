@@ -1,318 +1,368 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { User } from '../../types';
-import { RefreshCw, X, MapPin } from 'lucide-react';
-import { Carregamento, Filial, Transportadora } from '../../types/carregamento';
-import { getCarregamentosCalendario } from '../../services/carregamentoService';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ChevronLeft, ChevronRight, MapPin, RefreshCw, Truck, X } from 'lucide-react';
+import type { User } from '../../types';
+import {
+  getAgendaCalendario,
+  type AgendamentoCalendario,
+} from '../../services/carregamentoService';
 import { subscribeToOrderLoadingChanges } from '../../services/orderLoadingSubscription';
-import { STATUS_LABEL, StatusBadge, fmtBRL, fmtCarregamentoNum, fmtDate } from './shared';
+import { fmtBRL, fmtCarregamentoNum } from './shared';
 import { clienteDaCarga, destinoDaCarga } from '../../utils/carregamentoReport';
+import { dataLocalIso } from '../../utils/dataLocal';
 
-export function CalendarioCarregamentos({ currentUser }: { currentUser: User }) {
-  const now = new Date();
-  const [mes, setMes] = useState(now.getMonth() + 1);
-  const [ano, setAno] = useState(now.getFullYear());
-  const [eventos, setEventos] = useState<Carregamento[]>([]);
+const MESES = [
+  'Janeiro',
+  'Fevereiro',
+  'Março',
+  'Abril',
+  'Maio',
+  'Junho',
+  'Julho',
+  'Agosto',
+  'Setembro',
+  'Outubro',
+  'Novembro',
+  'Dezembro',
+];
+
+const SITUACAO: Record<string, { rotulo: string; cor: string; ponto: string }> = {
+  agendado: { rotulo: 'Agendado', cor: 'bg-amber-100 text-amber-900', ponto: 'bg-amber-500' },
+  em_carregamento: {
+    rotulo: 'Carregando',
+    cor: 'bg-violet-100 text-violet-900',
+    ponto: 'bg-violet-500',
+  },
+  concluido: {
+    rotulo: 'Carregado',
+    cor: 'bg-emerald-100 text-emerald-900',
+    ponto: 'bg-emerald-600',
+  },
+};
+const situacao = (status: string) =>
+  SITUACAO[status] ?? { rotulo: status, cor: 'bg-stone-100 text-stone-700', ponto: 'bg-stone-400' };
+
+const tons = (valor: number) =>
+  `${valor.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 3 })} t`;
+
+/**
+ * Calendário dos carregamentos agendados: cada viagem (veículo, motorista e
+ * toneladas) aparece no dia marcado. A data pedida na solicitação não entra.
+ */
+export function CalendarioCarregamentos({ currentUser: _currentUser }: { currentUser: User }) {
+  const agora = new Date();
+  const [mes, setMes] = useState(agora.getMonth() + 1);
+  const [ano, setAno] = useState(agora.getFullYear());
+  const [agenda, setAgenda] = useState<AgendamentoCalendario[]>([]);
   const [loading, setLoading] = useState(false);
-  const [selected, setSelected] = useState<Carregamento | null>(null);
+  const [erro, setErro] = useState('');
+  const [diaAberto, setDiaAberto] = useState<string | null>(null);
 
-  const monthNames = [
-    'Janeiro',
-    'Fevereiro',
-    'Março',
-    'Abril',
-    'Maio',
-    'Junho',
-    'Julho',
-    'Agosto',
-    'Setembro',
-    'Outubro',
-    'Novembro',
-    'Dezembro',
-  ];
-
-  const load = useCallback(async () => {
+  const carregar = useCallback(async () => {
     setLoading(true);
-    const data = await getCarregamentosCalendario(mes, ano);
-    setEventos(data);
-    setLoading(false);
+    setErro('');
+    try {
+      setAgenda(await getAgendaCalendario(mes, ano));
+    } catch {
+      setErro('Não foi possível carregar a agenda.');
+    } finally {
+      setLoading(false);
+    }
   }, [mes, ano]);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    void carregar();
+  }, [carregar]);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const unsubscribe = subscribeToOrderLoadingChanges(() => {
       clearTimeout(timer);
-      timer = setTimeout(() => void load(), 350);
+      timer = setTimeout(() => void carregar(), 350);
     });
     return () => {
       clearTimeout(timer);
       unsubscribe();
     };
-  }, [load]);
+  }, [carregar]);
 
-  const navigate = (dir: number) => {
-    setMes((m) => {
-      let nm = m + dir;
-      if (nm > 12) {
-        setAno((y) => y + 1);
-        return 1;
-      }
-      if (nm < 1) {
-        setAno((y) => y - 1);
-        return 12;
-      }
-      return nm;
-    });
+  const mudarMes = (direcao: number) => {
+    const alvo = new Date(ano, mes - 1 + direcao, 1);
+    setMes(alvo.getMonth() + 1);
+    setAno(alvo.getFullYear());
+    setDiaAberto(null);
   };
 
-  // Build calendar grid
-  const firstDay = new Date(ano, mes - 1, 1).getDay();
-  const daysInMonth = new Date(ano, mes, 0).getDate();
-  const cells: (number | null)[] = [];
-  for (let i = 0; i < firstDay; i++) cells.push(null);
-  for (let d = 1; d <= daysInMonth; d++) cells.push(d);
-
-  const eventsForDay = (day: number) => {
-    const dateStr = `${ano}-${String(mes).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-    return eventos.filter(
-      (e) =>
-        e.data_prevista_carregamento === dateStr ||
-        (!e.data_prevista_carregamento && e.data_real_carregamento === dateStr)
+  const porDia = useMemo(() => {
+    const mapa = new Map<string, AgendamentoCalendario[]>();
+    agenda.forEach((item) => mapa.set(item.dia, [...(mapa.get(item.dia) ?? []), item]));
+    // Com horário primeiro, em ordem; sem horário (só o dia) no fim.
+    mapa.forEach((itens) =>
+      itens.sort((a, b) => (a.horario ?? '99:99').localeCompare(b.horario ?? '99:99'))
     );
-  };
+    return mapa;
+  }, [agenda]);
 
-  const today = new Date();
-  const isToday = (day: number) =>
-    day === today.getDate() && mes === today.getMonth() + 1 && ano === today.getFullYear();
+  const primeiroDia = new Date(ano, mes - 1, 1).getDay();
+  const diasNoMes = new Date(ano, mes, 0).getDate();
+  const celulas: Array<number | null> = [
+    ...Array.from({ length: primeiroDia }, () => null),
+    ...Array.from({ length: diasNoMes }, (_, i) => i + 1),
+  ];
+  const hoje = dataLocalIso(agora);
+  const chave = (dia: number) =>
+    `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
+
+  const resumo = useMemo(
+    () => ({
+      viagens: agenda.length,
+      agendadas: agenda.filter((a) => a.status === 'agendado').length,
+      toneladas: agenda.reduce(
+        (soma, a) =>
+          soma + (a.status === 'concluido' ? a.quantidadeCarregada : a.quantidadeAgendada),
+        0
+      ),
+    }),
+    [agenda]
+  );
+
+  const doDia = diaAberto ? (porDia.get(diaAberto) ?? []) : [];
 
   return (
     <div className="space-y-4">
-      {/* Header */}
-      <div className="flex items-center justify-between bg-white rounded-xl border border-stone-200 p-4">
-        <button
-          onClick={() => navigate(-1)}
-          className="p-2 hover:bg-stone-100 rounded-lg transition-colors text-stone-500"
-        >
-          ‹
-        </button>
-        <h3 className="text-lg font-bold text-stone-800">
-          {monthNames[mes - 1]} {ano}
-        </h3>
-        <button
-          onClick={() => navigate(1)}
-          className="p-2 hover:bg-stone-100 rounded-lg transition-colors text-stone-500"
-        >
-          ›
-        </button>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => mudarMes(-1)}
+            aria-label="Mês anterior"
+            className="rounded-lg p-2 text-stone-500 hover:bg-stone-100"
+          >
+            <ChevronLeft className="h-5 w-5" />
+          </button>
+          <h3 className="min-w-[10rem] text-center text-lg font-black text-stone-900">
+            {MESES[mes - 1]} {ano}
+          </h3>
+          <button
+            type="button"
+            onClick={() => mudarMes(1)}
+            aria-label="Próximo mês"
+            className="rounded-lg p-2 text-stone-500 hover:bg-stone-100"
+          >
+            <ChevronRight className="h-5 w-5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMes(agora.getMonth() + 1);
+              setAno(agora.getFullYear());
+            }}
+            className="ml-1 rounded-full border border-stone-200 px-3 py-1 text-xs font-bold text-stone-700 hover:bg-stone-50"
+          >
+            Hoje
+          </button>
+        </div>
+        <div className="flex flex-wrap gap-4 text-sm text-stone-600">
+          <span>
+            <b className="text-stone-900">{resumo.viagens}</b> viagem(ns) no mês
+          </span>
+          <span>
+            <b className="text-stone-900">{resumo.agendadas}</b> a carregar
+          </span>
+          <span>
+            <b className="text-stone-900">{tons(resumo.toneladas)}</b>
+          </span>
+        </div>
       </div>
 
-      {/* Legend */}
-      <div className="flex flex-wrap gap-3 text-xs font-semibold">
-        {[
-          { label: 'Aguardando', color: 'bg-yellow-400' },
-          { label: 'Liberado', color: 'bg-emerald-400' },
-          { label: 'Em Carregamento', color: 'bg-purple-400' },
-          { label: 'Carregado', color: 'bg-green-500' },
-        ].map((l) => (
-          <span key={l.label} className="flex items-center gap-1.5 text-stone-600">
-            <span className={`w-3 h-3 rounded-full ${l.color}`} />
-            {l.label}
+      <div className="flex flex-wrap items-center gap-3 text-xs font-semibold text-stone-600">
+        {Object.values(SITUACAO).map((s) => (
+          <span key={s.rotulo} className="flex items-center gap-1.5">
+            <span className={`h-2.5 w-2.5 rounded-full ${s.ponto}`} /> {s.rotulo}
           </span>
         ))}
+        <span className="text-stone-400">
+          · aparecem só os carregamentos com veículo agendado (Execuções)
+        </span>
       </div>
 
-      {/* Grid */}
-      {loading ? (
-        <div className="flex justify-center py-12">
-          <RefreshCw className="w-6 h-6 animate-spin text-stone-300" />
-        </div>
-      ) : (
-        <div className="bg-white rounded-xl border border-stone-200 shadow-sm overflow-hidden">
-          <div className="grid grid-cols-7 border-b border-stone-200">
+      {erro && (
+        <p className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+          {erro}
+        </p>
+      )}
+
+      <div className="grid gap-4 xl:grid-cols-[1fr_340px]">
+        <div className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm">
+          <div className="grid grid-cols-7 border-b border-stone-200 bg-stone-50">
             {['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map((d) => (
-              <div key={d} className="text-center text-xs font-bold text-stone-400 py-2 uppercase">
+              <div
+                key={d}
+                className="py-2 text-center text-[11px] font-bold uppercase text-stone-500"
+              >
                 {d}
               </div>
             ))}
           </div>
-          <div className="grid grid-cols-7">
-            {cells.map((day, i) => {
-              if (!day) {
+          {loading && agenda.length === 0 ? (
+            <div className="flex justify-center py-16">
+              <RefreshCw className="h-6 w-6 animate-spin text-stone-300" />
+            </div>
+          ) : (
+            <div className="grid grid-cols-7">
+              {celulas.map((dia, i) => {
+                if (!dia)
+                  return (
+                    <div
+                      key={`vazio-${i}`}
+                      className="min-h-[92px] border-b border-r border-stone-100 bg-stone-50/60"
+                    />
+                  );
+                const data = chave(dia);
+                const itens = porDia.get(data) ?? [];
+                const ehHoje = data === hoje;
+                const aberto = data === diaAberto;
                 return (
-                  <div
-                    key={`empty-${i}`}
-                    className="min-h-[80px] border-b border-r border-stone-100 bg-stone-50/50"
-                  />
-                );
-              }
-              const dayEvents = eventsForDay(day);
-              return (
-                <div
-                  key={day}
-                  className={`min-h-[80px] p-1.5 border-b border-r border-stone-100 ${isToday(day) ? 'bg-emerald-50' : 'hover:bg-stone-50'} cursor-default`}
-                >
-                  <p
-                    className={`text-xs font-bold mb-1 w-6 h-6 flex items-center justify-center rounded-full ${
-                      isToday(day) ? 'bg-emerald-600 text-white' : 'text-stone-600'
+                  <button
+                    key={data}
+                    type="button"
+                    onClick={() => setDiaAberto(aberto ? null : data)}
+                    className={`min-h-[92px] border-b border-r border-stone-100 p-1.5 text-left align-top transition-colors ${
+                      aberto
+                        ? 'bg-amber-50 ring-2 ring-inset ring-amber-400'
+                        : ehHoje
+                          ? 'bg-emerald-50/60'
+                          : 'hover:bg-stone-50'
                     }`}
                   >
-                    {day}
-                  </p>
-                  <div className="space-y-0.5">
-                    {dayEvents.slice(0, 3).map((e) => {
-                      const dotColor =
-                        e.status === 'carregado'
-                          ? 'bg-green-500'
-                          : ['liberado_total', 'liberado_parcial'].includes(e.status)
-                            ? 'bg-emerald-400'
-                            : e.status === 'em_carregamento'
-                              ? 'bg-purple-400'
-                              : 'bg-yellow-400';
-                      return (
-                        <button
-                          key={e.id}
-                          onClick={() => setSelected(e)}
-                          className={`w-full text-left text-[9px] font-bold ${dotColor} text-white rounded px-1 py-0.5 truncate`}
-                          title={[
-                            fmtCarregamentoNum(e),
-                            STATUS_LABEL[e.status],
-                            clienteDaCarga(e),
-                            destinoDaCarga(e),
-                            e.transportadora?.nome,
-                          ]
-                            .filter(Boolean)
-                            .join(' — ')}
+                    <span
+                      className={`mb-1 flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${
+                        ehHoje ? 'bg-emerald-600 text-white' : 'text-stone-600'
+                      }`}
+                    >
+                      {dia}
+                    </span>
+                    <span className="block space-y-0.5">
+                      {itens.slice(0, 3).map((item) => (
+                        <span
+                          key={item.id}
+                          className={`block truncate rounded px-1 py-0.5 text-[10px] font-bold ${situacao(item.status).cor}`}
+                          title={`${fmtCarregamentoNum(item.carga)} · ${item.placa ?? ''} · ${clienteDaCarga(item.carga)}`}
                         >
-                          {fmtCarregamentoNum(e)}
-                          {clienteDaCarga(e) && (
-                            <span className="block truncate font-medium opacity-90">
-                              {clienteDaCarga(e)}
+                          {item.horario ? `${item.horario} ` : ''}
+                          {fmtCarregamentoNum(item.carga)}
+                          {item.placa ? ` · ${item.placa}` : ''}
+                        </span>
+                      ))}
+                      {itens.length > 3 && (
+                        <span className="block text-[10px] font-bold text-stone-500">
+                          +{itens.length - 3} mais
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <aside
+          className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm"
+          aria-live="polite"
+        >
+          {!diaAberto ? (
+            <div className="flex h-full flex-col items-center justify-center py-10 text-center text-sm text-stone-500">
+              <Truck className="mb-2 h-8 w-8 text-stone-300" />
+              Clique num dia para ver os carregamentos agendados.
+            </div>
+          ) : (
+            <>
+              <div className="mb-3 flex items-center justify-between">
+                <h4 className="font-black text-stone-900">
+                  {new Date(`${diaAberto}T12:00:00`).toLocaleDateString('pt-BR', {
+                    weekday: 'long',
+                    day: '2-digit',
+                    month: '2-digit',
+                  })}
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => setDiaAberto(null)}
+                  aria-label="Fechar"
+                  className="rounded p-1 hover:bg-stone-100"
+                >
+                  <X className="h-4 w-4 text-stone-400" />
+                </button>
+              </div>
+              {doDia.length === 0 ? (
+                <p className="py-6 text-center text-sm text-stone-400">
+                  Nenhum carregamento agendado.
+                </p>
+              ) : (
+                <ul className="space-y-3">
+                  {doDia.map((item) => {
+                    const s = situacao(item.status);
+                    const destino = destinoDaCarga(item.carga);
+                    return (
+                      <li key={item.id} className="rounded-xl border border-stone-200 p-3 text-sm">
+                        <div className="flex items-center justify-between gap-2">
+                          <b className="font-mono text-emerald-700">
+                            {fmtCarregamentoNum(item.carga)}
+                          </b>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${s.cor}`}
+                          >
+                            {s.rotulo}
+                          </span>
+                        </div>
+                        <p className="mt-1 font-medium text-stone-800">
+                          {clienteDaCarga(item.carga) || '—'}
+                          {item.carga.cliente_ie && (
+                            <span className="text-xs text-stone-500">
+                              {' '}
+                              · IE {item.carga.cliente_ie}
                             </span>
                           )}
-                        </button>
-                      );
-                    })}
-                    {dayEvents.length > 3 && (
-                      <p className="text-[9px] text-stone-400">+{dayEvents.length - 3} mais</p>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* Detail panel */}
-      {selected && (
-        <div className="bg-white rounded-xl border border-stone-200 shadow-sm p-5">
-          <div className="flex items-center justify-between mb-4">
-            <h4 className="font-mono font-bold text-emerald-600">{fmtCarregamentoNum(selected)}</h4>
-            <button onClick={() => setSelected(null)} className="p-1 hover:bg-stone-100 rounded">
-              <X className="w-4 h-4 text-stone-400" />
-            </button>
-          </div>
-          <div className="grid grid-cols-2 gap-4 text-sm">
-            <div>
-              <p className="text-xs text-stone-400 uppercase font-bold mb-0.5">Status</p>
-              <StatusBadge status={selected.status} />
-            </div>
-            <div>
-              <p className="text-xs text-stone-400 uppercase font-bold mb-0.5">Tipo</p>
-              <span className="font-bold">{selected.tipo_frete}</span>
-            </div>
-            <div>
-              <p className="text-xs text-stone-400 uppercase font-bold mb-0.5">Pedido</p>
-              <span>{selected.pedido_venda_numero || '—'}</span>
-            </div>
-            <div>
-              <p className="text-xs text-stone-400 uppercase font-bold mb-0.5">Cliente</p>
-              <span>
-                {clienteDaCarga(selected) || '—'}
-                {selected.cliente_ie && (
-                  <span className="block text-xs text-stone-500">IE {selected.cliente_ie}</span>
-                )}
-              </span>
-            </div>
-            <div className="col-span-2">
-              <p className="text-xs text-stone-400 uppercase font-bold mb-0.5">Destino</p>
-              <span>
-                {destinoDaCarga(selected) ||
-                  (selected.tipo_frete === 'FOB' ? 'Cliente retira (FOB)' : '—')}
-              </span>
-            </div>
-            <div>
-              <p className="text-xs text-stone-400 uppercase font-bold mb-0.5">Quantidade</p>
-              <span>{selected.quantidade_total} ton</span>
-            </div>
-            <div>
-              <p className="text-xs text-stone-400 uppercase font-bold mb-0.5">Filial</p>
-              <span>{selected.filial?.nome ?? '—'}</span>
-            </div>
-            <div>
-              <p className="text-xs text-stone-400 uppercase font-bold mb-0.5">
-                Local de Carregamento
-              </p>
-              {selected.local_carregamento ? (
-                <span className="flex items-center gap-1">
-                  <MapPin className="w-3 h-3 text-stone-400" />
-                  {selected.local_carregamento.nome}
-                  {selected.local_carregamento.cidade && (
-                    <span className="text-stone-500">
-                      — {selected.local_carregamento.cidade}
-                      {selected.local_carregamento.estado
-                        ? `/${selected.local_carregamento.estado}`
-                        : ''}
-                    </span>
-                  )}
-                  {selected.local_carregamento.maps_url && (
-                    <a
-                      href={selected.local_carregamento.maps_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="ml-1 text-xs text-blue-600 hover:underline"
-                      title="Abrir no Google Maps"
-                    >
-                      🗺️
-                    </a>
-                  )}
-                </span>
-              ) : (
-                <span className="text-stone-400">—</span>
+                        </p>
+                        {item.carga.pedido_venda_numero && (
+                          <p className="text-xs text-stone-500">
+                            Pedido {item.carga.pedido_venda_numero}
+                          </p>
+                        )}
+                        {destino && (
+                          <p className="mt-1 flex items-start gap-1 text-xs text-stone-600">
+                            <MapPin className="mt-0.5 h-3 w-3 flex-none text-stone-400" /> {destino}
+                          </p>
+                        )}
+                        <p className="mt-2 flex items-start gap-1 text-xs text-stone-600">
+                          <Truck className="mt-0.5 h-3 w-3 flex-none text-stone-400" />
+                          {[
+                            item.carga.transportadora?.nome,
+                            item.placa,
+                            item.placaCarreta,
+                            item.motorista,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ') || 'veículo não informado'}
+                        </p>
+                        <p className="mt-1 text-xs font-bold text-stone-800">
+                          {item.status === 'concluido'
+                            ? `${tons(item.quantidadeCarregada)} carregadas`
+                            : `${tons(item.quantidadeAgendada)} agendadas`}
+                          {item.horario ? ` · ${item.horario}` : ''}
+                          {item.carga.valor_frete_unitario
+                            ? ` · ${fmtBRL(item.carga.valor_frete_unitario)}/t`
+                            : ''}
+                        </p>
+                      </li>
+                    );
+                  })}
+                </ul>
               )}
-            </div>
-            <div>
-              <p className="text-xs text-stone-400 uppercase font-bold mb-0.5">Data Prevista</p>
-              <span>{fmtDate(selected.data_prevista_carregamento)}</span>
-            </div>
-            <div>
-              <p className="text-xs text-stone-400 uppercase font-bold mb-0.5">Transportadora</p>
-              <span>
-                {selected.transportadora?.nome ?? '—'}
-                {selected.valor_frete_unitario ? (
-                  <span className="block text-xs text-stone-500">
-                    {fmtBRL(selected.valor_frete_unitario)}/t · total{' '}
-                    {fmtBRL(selected.valor_frete ?? 0)}
-                  </span>
-                ) : null}
-              </span>
-            </div>
-            {selected.observacoes && (
-              <div className="col-span-2">
-                <p className="text-xs text-stone-400 uppercase font-bold mb-0.5">Observações</p>
-                <p className="text-stone-600">{selected.observacoes}</p>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+            </>
+          )}
+        </aside>
+      </div>
     </div>
   );
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-//  VIEW: Relatórios
-// ─────────────────────────────────────────────────────────────────────────────
