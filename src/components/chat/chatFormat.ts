@@ -1,0 +1,265 @@
+import type { ChatConversation, ChatMessage, ChatPresenceStatus } from '../../types/chat.types';
+
+/** Rótulos do status de presença (o banco guarda o código em inglês). */
+export const STATUS_LABEL: Record<ChatPresenceStatus, string> = {
+  available: 'Disponível',
+  busy: 'Ocupado',
+  away: 'Ausente',
+  do_not_disturb: 'Não perturbe',
+};
+
+export const statusLabel = (status?: string | null) =>
+  (status && STATUS_LABEL[status as ChatPresenceStatus]) || 'Disponível';
+
+const diaLocal = (date: Date) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+    date.getDate()
+  ).padStart(2, '0')}`;
+
+/** "Hoje", "Ontem", dia da semana nesta semana ou a data. */
+export function dayLabel(iso: string, now = new Date()): string {
+  const date = new Date(iso);
+  const dia = diaLocal(date);
+  if (dia === diaLocal(now)) return 'Hoje';
+  const ontem = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (dia === diaLocal(ontem)) return 'Ontem';
+  const seteDias = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6);
+  if (date >= seteDias) {
+    const semana = date.toLocaleDateString('pt-BR', { weekday: 'long' });
+    return semana.charAt(0).toUpperCase() + semana.slice(1);
+  }
+  return date.toLocaleDateString('pt-BR');
+}
+
+/** Hora (HH:MM) para a bolha. */
+export const timeLabel = (iso?: string | null) =>
+  iso ? new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '';
+
+/** Horário curto da lista: hora hoje, "Ontem", dia da semana ou dd/mm. */
+export function listTimeLabel(iso?: string | null, now = new Date()): string {
+  if (!iso) return '';
+  const label = dayLabel(iso, now);
+  if (label === 'Hoje') return timeLabel(iso);
+  if (label === 'Ontem') return label;
+  if (/^\d{2}\/\d{2}\/\d{4}$/.test(label)) return label.slice(0, 5);
+  return label.slice(0, 3);
+}
+
+export type TimelineItem =
+  | { type: 'day'; key: string; label: string }
+  | { type: 'message'; key: string; message: ChatMessage; first: boolean; last: boolean };
+
+const AGRUPAR_MS = 5 * 60 * 1000;
+
+/** Mensagens com separador por dia e agrupadas por remetente (até 5 min entre elas). */
+export function buildTimeline(messages: ChatMessage[], now = new Date()): TimelineItem[] {
+  const items: TimelineItem[] = [];
+  let diaAtual = '';
+  messages.forEach((message, index) => {
+    const dia = diaLocal(new Date(message.createdAt));
+    if (dia !== diaAtual) {
+      diaAtual = dia;
+      items.push({ type: 'day', key: `dia-${dia}`, label: dayLabel(message.createdAt, now) });
+    }
+    const anterior = messages[index - 1];
+    const proxima = messages[index + 1];
+    const junta = (a?: ChatMessage, b?: ChatMessage) =>
+      Boolean(
+        a &&
+        b &&
+        a.senderId === b.senderId &&
+        diaLocal(new Date(a.createdAt)) === diaLocal(new Date(b.createdAt)) &&
+        Math.abs(new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()) <= AGRUPAR_MS
+      );
+    items.push({
+      type: 'message',
+      key: message.id,
+      message,
+      first: !junta(anterior, message),
+      last: !junta(message, proxima),
+    });
+  });
+  return items;
+}
+
+export type TextPart = { text: string } | { url: string; text: string };
+
+const LINK = /\b((?:https?:\/\/|www\.)[^\s<>"']+[^\s<>"'.,;:!?)\]])/gi;
+
+/** Separa o texto em pedaços e links clicáveis (só http/https). */
+export function splitLinks(text: string): TextPart[] {
+  const parts: TextPart[] = [];
+  let ultimo = 0;
+  for (const match of text.matchAll(LINK)) {
+    const inicio = match.index ?? 0;
+    if (inicio > ultimo) parts.push({ text: text.slice(ultimo, inicio) });
+    const bruto = match[0];
+    const url = bruto.toLowerCase().startsWith('www.') ? `https://${bruto}` : bruto;
+    parts.push({ url, text: bruto });
+    ultimo = inicio + bruto.length;
+  }
+  if (ultimo < text.length) parts.push({ text: text.slice(ultimo) });
+  return parts;
+}
+
+/** Figurinhas próprias do FertCalc (desenhadas na tela, sem imagens externas). */
+export interface ChatSticker {
+  id: string;
+  emoji: string;
+  text: string;
+  /** Classes do fundo e do texto. */
+  tone: string;
+}
+
+export const CHAT_STICKERS: ChatSticker[] = [
+  {
+    id: 'bom-dia',
+    emoji: '☀️',
+    text: 'Bom dia!',
+    tone: 'from-amber-200 to-orange-300 text-orange-900',
+  },
+  {
+    id: 'boa-tarde',
+    emoji: '🌤️',
+    text: 'Boa tarde!',
+    tone: 'from-sky-200 to-amber-200 text-sky-900',
+  },
+  {
+    id: 'boa-noite',
+    emoji: '🌙',
+    text: 'Boa noite!',
+    tone: 'from-indigo-300 to-violet-400 text-indigo-950',
+  },
+  {
+    id: 'valeu',
+    emoji: '🙏',
+    text: 'Valeu!',
+    tone: 'from-emerald-200 to-teal-300 text-emerald-900',
+  },
+  {
+    id: 'aprovado',
+    emoji: '✅',
+    text: 'Aprovado!',
+    tone: 'from-green-300 to-emerald-400 text-green-950',
+  },
+  {
+    id: 'carregado',
+    emoji: '🚚',
+    text: 'Carregado!',
+    tone: 'from-orange-200 to-amber-300 text-orange-950',
+  },
+  {
+    id: 'a-caminho',
+    emoji: '🛣️',
+    text: 'Já está a caminho',
+    tone: 'from-stone-200 to-stone-300 text-stone-800',
+  },
+  {
+    id: 'pedido-fechado',
+    emoji: '🤝',
+    text: 'Pedido fechado!',
+    tone: 'from-emerald-300 to-lime-300 text-emerald-950',
+  },
+  {
+    id: 'bora-vender',
+    emoji: '💰',
+    text: 'Bora vender!',
+    tone: 'from-yellow-200 to-amber-300 text-amber-900',
+  },
+  {
+    id: 'safra-boa',
+    emoji: '🌾',
+    text: 'Safra boa!',
+    tone: 'from-lime-200 to-yellow-300 text-lime-900',
+  },
+  {
+    id: 'meta-batida',
+    emoji: '🎯',
+    text: 'Meta batida!',
+    tone: 'from-rose-200 to-red-300 text-red-900',
+  },
+  {
+    id: 'parabens',
+    emoji: '🎉',
+    text: 'Parabéns!',
+    tone: 'from-fuchsia-200 to-pink-300 text-fuchsia-900',
+  },
+  { id: 'urgente', emoji: '⚠️', text: 'Urgente!', tone: 'from-red-300 to-orange-300 text-red-950' },
+  {
+    id: 'verificando',
+    emoji: '🔍',
+    text: 'Vou verificar',
+    tone: 'from-cyan-200 to-sky-300 text-cyan-900',
+  },
+  {
+    id: 'ok',
+    emoji: '👍',
+    text: 'Ok, combinado',
+    tone: 'from-blue-200 to-indigo-300 text-blue-900',
+  },
+  {
+    id: 'cafe',
+    emoji: '☕',
+    text: 'Pausa pro café',
+    tone: 'from-amber-300 to-yellow-700 text-amber-950',
+  },
+];
+
+const STICKER_PREFIX = '[[figurinha:';
+const STICKER_RE = /^\[\[figurinha:([a-z0-9-]+)\]\]$/;
+
+export const stickerBody = (id: string) => `${STICKER_PREFIX}${id}]]`;
+
+/** Figurinha da mensagem, se o texto for só a marcação de uma figurinha conhecida. */
+export function stickerFromBody(body?: string | null): ChatSticker | null {
+  const id = body?.trim().match(STICKER_RE)?.[1];
+  return id ? (CHAT_STICKERS.find((sticker) => sticker.id === id) ?? null) : null;
+}
+
+/** Texto curto para a lista de conversas, avisos e respostas. */
+export function previewText(body?: string | null): string {
+  if (!body) return '';
+  const sticker = stickerFromBody(body);
+  if (sticker) return `${sticker.emoji} Figurinha`;
+  return body;
+}
+
+export type ConversationFilter = 'todas' | 'nao-lidas' | 'grupos' | 'fixadas';
+
+export function filterConversations(
+  list: ChatConversation[],
+  filter: ConversationFilter,
+  search = ''
+): ChatConversation[] {
+  const termo = search.trim().toLocaleLowerCase('pt-BR');
+  return list.filter((item) => {
+    if (filter === 'nao-lidas' && item.unreadCount <= 0) return false;
+    if (filter === 'grupos' && item.conversationType !== 'group') return false;
+    if (filter === 'fixadas' && !item.pinnedAt) return false;
+    if (!termo) return true;
+    return [item.contactName, item.contactNickname, item.lastMessageBody]
+      .filter(Boolean)
+      .some((texto) => String(texto).toLocaleLowerCase('pt-BR').includes(termo));
+  });
+}
+
+/** Rascunho por conversa (só neste navegador). */
+const draftKey = (userId: string, conversationId: string) =>
+  `fertcalc-chat-draft:${userId}:${conversationId}`;
+
+export function loadDraft(userId: string, conversationId: string): string {
+  try {
+    return window.localStorage.getItem(draftKey(userId, conversationId)) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveDraft(userId: string, conversationId: string, text: string): void {
+  try {
+    if (text.trim()) window.localStorage.setItem(draftKey(userId, conversationId), text);
+    else window.localStorage.removeItem(draftKey(userId, conversationId));
+  } catch {
+    // Sem armazenamento (aba anônima): o rascunho só não fica guardado.
+  }
+}

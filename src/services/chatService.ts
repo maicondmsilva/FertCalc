@@ -498,37 +498,42 @@ export function subscribeToChatTyping(
   };
 }
 
-export function subscribeToChatReads(callback: () => void) {
+/** Linha alterada (nova ou, na exclusão, a antiga) de um evento do tempo real. */
+const changedRow = (payload: { new?: unknown; old?: unknown }) =>
+  ((payload.new && Object.keys(payload.new as object).length ? payload.new : payload.old) ??
+    {}) as Record<string, unknown>;
+
+export function subscribeToChatReads(callback: (conversationId?: string) => void) {
   const channel = supabase
     .channel('chat-read-receipts')
     .on(
       'postgres_changes',
       { event: 'UPDATE', schema: 'public', table: 'chat_participants' },
-      callback
+      (payload) => callback(changedRow(payload).conversation_id as string | undefined)
     )
     .subscribe();
   return () => void supabase.removeChannel(channel);
 }
 
-export function subscribeToChatReactions(callback: () => void) {
+export function subscribeToChatReactions(callback: (messageId?: string) => void) {
   const channel = supabase
     .channel('chat-message-reactions')
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'chat_message_reactions' },
-      callback
+      (payload) => callback(changedRow(payload).message_id as string | undefined)
     )
     .subscribe();
   return () => void supabase.removeChannel(channel);
 }
 
-export function subscribeToChatAttachments(callback: () => void) {
+export function subscribeToChatAttachments(callback: (messageId?: string) => void) {
   const channel = supabase
     .channel('chat-message-attachments')
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'chat_message_attachments' },
-      callback
+      (payload) => callback(changedRow(payload).message_id as string | undefined)
     )
     .subscribe();
   return () => void supabase.removeChannel(channel);
