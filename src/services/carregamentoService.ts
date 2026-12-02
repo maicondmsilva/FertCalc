@@ -889,3 +889,78 @@ export async function getQuantidadeCarregadaPorItem(
 
   return carregadoPorItem;
 }
+
+/** Viagem agendada (execução) com a carga, para o Calendário. */
+export interface AgendamentoCalendario {
+  id: string;
+  status: string;
+  dia: string;
+  placa?: string;
+  placaCarreta?: string;
+  motorista?: string;
+  quantidadeAgendada: number;
+  quantidadeCarregada: number;
+  dataConclusao?: string;
+  carga: Carregamento;
+}
+
+/**
+ * Dia local do agendamento. Datas antigas foram gravadas como meia-noite UTC
+ * (só o dia); nelas vale o dia gravado, e não o horário convertido.
+ */
+export function diaDoAgendamento(valor: string): { dia: string } {
+  const data = new Date(valor);
+  if (Number.isNaN(data.getTime())) return { dia: valor.slice(0, 10) };
+  if (/T00:00:00(\.0+)?(Z|\+00(:00)?)$|^\d{4}-\d{2}-\d{2} 00:00:00\+00$/.test(valor)) {
+    return { dia: valor.slice(0, 10) };
+  }
+  return { dia: dataLocalIso(data) };
+}
+
+/** Viagens agendadas no mês (as canceladas ficam de fora). */
+export async function getAgendaCalendario(
+  mes: number,
+  ano: number
+): Promise<AgendamentoCalendario[]> {
+  // Margem de um dia nas pontas por causa do fuso; o dia exato sai de diaDoAgendamento.
+  const inicio = new Date(Date.UTC(ano, mes - 1, 1) - 86_400_000).toISOString();
+  const fim = new Date(Date.UTC(ano, mes, 1) + 86_400_000).toISOString();
+  const { data, error } = await supabase
+    .from('carregamento_execucoes')
+    .select(
+      `
+      *,
+      carregamentos!carregamento_execucoes_carregamento_id_fkey(
+        *,
+        branches(*),
+        transportadoras!carregamentos_transportadora_id_fkey(*),
+        locais_carregamento(*),
+        ${PEDIDO_RELATORIO}
+      )
+    `
+    )
+    .neq('status', 'cancelado')
+    .gte('data_agendamento', inicio)
+    .lt('data_agendamento', fim)
+    .order('data_agendamento', { ascending: true });
+  if (error) throw error;
+  const prefixo = `${ano}-${String(mes).padStart(2, '0')}`;
+  return (data ?? [])
+    .map((row) => {
+      const r = row as Record<string, unknown>;
+      const { dia } = diaDoAgendamento(String(r.data_agendamento ?? ''));
+      return {
+        id: r.id as string,
+        status: (r.status as string) || '',
+        dia,
+        placa: (r.placa_veiculo as string) || undefined,
+        placaCarreta: (r.placa_carreta as string) || undefined,
+        motorista: (r.motorista_nome as string) || undefined,
+        quantidadeAgendada: Number(r.quantidade_agendada ?? 0),
+        quantidadeCarregada: Number(r.quantidade_carregada ?? 0),
+        dataConclusao: (r.data_conclusao_carregamento as string) || undefined,
+        carga: mapCarregamentoRelatorio((r.carregamentos ?? {}) as Record<string, unknown>),
+      };
+    })
+    .filter((item) => item.dia.startsWith(prefixo));
+}

@@ -6,6 +6,16 @@ import { Carregamento, StatusCarregamento } from '../../types/carregamento';
 import RegionFilterSelect, { matchesRegionFilter } from '../regions/RegionFilterSelect';
 import { useMyRegions } from '../../hooks/useMyRegions';
 import { clienteDaCarga, destinoDaCarga } from '../../utils/carregamentoReport';
+import {
+  FILTRO_VAZIO,
+  filtrarCarregamentos,
+  filtroAtivo,
+  periodoRapido,
+  type FiltroListaCarregamentos,
+} from '../../utils/filtroCarregamentos';
+
+const campoFiltro =
+  'mt-1 h-10 w-full min-w-0 rounded-lg border border-stone-300 bg-white px-2.5 text-sm font-normal normal-case tracking-normal text-stone-800 outline-none focus:ring-2 focus:ring-amber-500';
 import { StatusBadge, canEditDeleteCarregamento, fmtCarregamentoNum, fmtDate } from './shared';
 
 export interface TabelaCarregamentosProps {
@@ -352,24 +362,44 @@ export function VisaoGeral({
   const nomeRegiao = (id?: string | null) => regioes.find((r) => r.id === id)?.name;
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(12);
+  // Período, tipo de frete e transportadora valem para todas as abas (e para as contagens).
+  const [filtro, setFiltro] = useState<FiltroListaCarregamentos>(FILTRO_VAZIO);
+  const transportadorasDaLista = useMemo(() => {
+    const mapa = new Map<string, string>();
+    carregamentos.forEach((c) => {
+      if (c.transportadora_id)
+        mapa.set(c.transportadora_id, c.transportadora?.nome || 'Transportadora');
+    });
+    return [...mapa.entries()].sort((a, b) => a[1].localeCompare(b[1], 'pt-BR'));
+  }, [carregamentos]);
+  const baseFiltrada = useMemo(
+    () =>
+      filtrarCarregamentos(carregamentos, filtro).filter((c) =>
+        matchesRegionFilter(c.region_id, regiao)
+      ),
+    [carregamentos, filtro, regiao]
+  );
+  const mudarFiltro = (parcial: Partial<FiltroListaCarregamentos>) => {
+    setFiltro((atual) => ({ ...atual, ...parcial }));
+    setPage(1);
+  };
   const porEtapa = useMemo(() => {
     const counts = Object.fromEntries(ETAPAS.map((item) => [item.id, 0])) as Record<
       EtapaCarregamento,
       number
     >;
-    carregamentos.forEach((c) => {
+    baseFiltrada.forEach((c) => {
       ETAPAS.forEach((item) => {
         if (item.status.length === 0 || item.status.includes(c.status)) counts[item.id] += 1;
       });
     });
     return counts;
-  }, [carregamentos]);
+  }, [baseFiltrada]);
   const filtrados = useMemo(() => {
     const atual = ETAPAS.find((item) => item.id === etapa)!;
     const termo = busca.trim().toLocaleLowerCase('pt-BR');
-    return carregamentos.filter((c) => {
+    return baseFiltrada.filter((c) => {
       if (atual.status.length > 0 && !atual.status.includes(c.status)) return false;
-      if (!matchesRegionFilter(c.region_id, regiao)) return false;
       if (!termo) return true;
       return [
         c.numero_carregamento,
@@ -387,7 +417,7 @@ export function VisaoGeral({
         .includes(termo);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [carregamentos, etapa, busca, regiao, regioes]);
+  }, [baseFiltrada, etapa, busca, regioes]);
   const totalPages = Math.max(1, Math.ceil(filtrados.length / pageSize));
   const paginaAtual = Math.min(page, totalPages);
   const visiveis = filtrados.slice((paginaAtual - 1) * pageSize, paginaAtual * pageSize);
@@ -442,6 +472,103 @@ export function VisaoGeral({
               }}
             />
           </div>
+          <div className="grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(min(100%,10.5rem),1fr))]">
+            <label className="text-[11px] font-bold uppercase tracking-wide text-stone-500">
+              Data
+              <select
+                value={filtro.base}
+                onChange={(e) =>
+                  mudarFiltro({ base: e.target.value as FiltroListaCarregamentos['base'] })
+                }
+                className={campoFiltro}
+              >
+                <option value="prevista">Prevista</option>
+                <option value="criacao">Criação</option>
+                <option value="carregada">Carregada</option>
+              </select>
+            </label>
+            <label className="text-[11px] font-bold uppercase tracking-wide text-stone-500">
+              De
+              <input
+                type="date"
+                value={filtro.de}
+                onChange={(e) => mudarFiltro({ de: e.target.value })}
+                className={campoFiltro}
+              />
+            </label>
+            <label className="text-[11px] font-bold uppercase tracking-wide text-stone-500">
+              Até
+              <input
+                type="date"
+                value={filtro.ate}
+                onChange={(e) => mudarFiltro({ ate: e.target.value })}
+                className={campoFiltro}
+              />
+            </label>
+            <label className="text-[11px] font-bold uppercase tracking-wide text-stone-500">
+              Frete
+              <select
+                value={filtro.tipoFrete}
+                onChange={(e) =>
+                  mudarFiltro({
+                    tipoFrete: e.target.value as FiltroListaCarregamentos['tipoFrete'],
+                  })
+                }
+                className={campoFiltro}
+              >
+                <option value="">CIF e FOB</option>
+                <option value="CIF">CIF</option>
+                <option value="FOB">FOB</option>
+              </select>
+            </label>
+            <label className="text-[11px] font-bold uppercase tracking-wide text-stone-500">
+              Transportadora
+              <select
+                value={filtro.transportadoraId}
+                onChange={(e) => mudarFiltro({ transportadoraId: e.target.value })}
+                className={campoFiltro}
+              >
+                <option value="">Todas</option>
+                <option value="sem">Sem transportadora</option>
+                {transportadorasDaLista.map(([id, nome]) => (
+                  <option key={id} value={id}>
+                    {nome}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              [
+                ['hoje', 'Hoje'],
+                ['amanha', 'Amanhã'],
+                ['7dias', 'Próximos 7 dias'],
+                ['mes', 'Este mês'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => {
+                  const [de, ate] = periodoRapido(id);
+                  mudarFiltro({ de, ate });
+                }}
+                className="rounded-full border border-stone-200 bg-stone-50 px-3 py-1 text-xs font-bold text-stone-700 hover:bg-stone-100"
+              >
+                {label}
+              </button>
+            ))}
+            {filtroAtivo(filtro) && (
+              <button
+                type="button"
+                onClick={() => mudarFiltro(FILTRO_VAZIO)}
+                className="rounded-full px-3 py-1 text-xs font-bold text-amber-700 hover:bg-amber-50"
+              >
+                Limpar filtros
+              </button>
+            )}
+          </div>
         </div>
         {loading ? (
           <div className="flex justify-center py-12">
@@ -449,7 +576,8 @@ export function VisaoGeral({
           </div>
         ) : visiveis.length === 0 ? (
           <p className="py-12 text-center text-sm text-stone-400">
-            Nenhum carregamento nesta etapa{busca.trim() ? ' com esta busca' : ''}.
+            Nenhum carregamento nesta etapa
+            {busca.trim() || filtroAtivo(filtro) ? ' com estes filtros' : ''}.
           </p>
         ) : (
           <TabelaCarregamentos

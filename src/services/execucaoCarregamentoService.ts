@@ -56,7 +56,12 @@ export async function createExecucao(
     p_placa_veiculo: payload.placa_veiculo,
     p_placa_carreta: payload.placa_carreta ?? null,
     p_quantidade: payload.quantidade_agendada,
-    p_data_agendamento: payload.data_agendamento ?? null,
+    // Só o dia (AAAA-MM-DD): grava ao meio-dia local para não mudar de dia no fuso.
+    p_data_agendamento: payload.data_agendamento
+      ? /^\d{4}-\d{2}-\d{2}$/.test(payload.data_agendamento)
+        ? new Date(`${payload.data_agendamento}T12:00:00`).toISOString()
+        : payload.data_agendamento
+      : null,
     p_observacoes: payload.observacoes ?? null,
   });
   if (error || !data) throw error ?? new Error('Falha ao criar execução');
