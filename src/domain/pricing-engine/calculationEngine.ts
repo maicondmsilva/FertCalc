@@ -9,7 +9,7 @@ import {
 } from '../../utils/micronutrients';
 import { hasFormulaTarget, parseFormulaTarget } from './formulaEngine';
 import { approximateFormula } from './formulaApproximationEngine';
-import { optimizeFormula } from './optimizationEngine';
+import { optimizeFormula, roundFormulaBatch } from './optimizationEngine';
 import {
   diagnoseFormulaInfeasibility,
   type OptimizationDiagnostic,
@@ -172,6 +172,7 @@ export function calculateTargetFormula({
       micros,
       approximation,
       notClosed: true,
+      arredondamento: undefined,
       summary: approximation
         ? approximation.summary
         : calculatePricingSummary(macros, micros, calculation.factors),
@@ -200,18 +201,60 @@ export function calculateTargetFormula({
     };
   }
 
+  const unroundedSummary = calculatePricingSummary(
+    optimization.macros,
+    optimization.micros,
+    calculation.factors
+  );
+  if (calculation.arredondarBatida) {
+    const rounding = roundFormulaBatch(optimizationInput, optimization);
+    const arredondamento = {
+      status: rounding.status,
+      quantidadesSemArredondar: Object.fromEntries(
+        [...optimization.macros, ...optimization.micros]
+          .filter((material) => Number(material.quantity) > 0)
+          .map((material) => [material.id, Number(material.quantity)])
+      ),
+      custoBaseSemArredondar: unroundedSummary.baseCost,
+      entraram: rounding.addedIds,
+      sairam: rounding.removedIds,
+    };
+    if (rounding.feasible) {
+      return {
+        calculation: {
+          ...calculation,
+          approximation: undefined,
+          notClosed: undefined,
+          arredondamento,
+          macros: rounding.macros,
+          micros: rounding.micros,
+          summary: calculatePricingSummary(rounding.macros, rounding.micros, calculation.factors),
+        },
+      };
+    }
+    // Não fecha em kg inteiros: mantém a fórmula com decimais e avisa.
+    return {
+      calculation: {
+        ...calculation,
+        approximation: undefined,
+        notClosed: undefined,
+        arredondamento,
+        macros: optimization.macros,
+        micros: optimization.micros,
+        summary: unroundedSummary,
+      },
+    };
+  }
+
   return {
     calculation: {
       ...calculation,
       approximation: undefined,
       notClosed: undefined,
+      arredondamento: undefined,
       macros: optimization.macros,
       micros: optimization.micros,
-      summary: calculatePricingSummary(
-        optimization.macros,
-        optimization.micros,
-        calculation.factors
-      ),
+      summary: unroundedSummary,
     },
   };
 }

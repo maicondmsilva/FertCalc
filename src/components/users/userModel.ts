@@ -36,6 +36,7 @@ export function fallbackPermissionsForRole(role: string): Record<string, unknown
     calculator_profitabilityCheck: false,
     calculator_extraProducts: false,
     calculator_overrideGuaranteeDivergence: false,
+    calculator_roundBatch: false,
   };
   const allCrud = () =>
     Object.fromEntries(

@@ -151,6 +151,7 @@ export interface User {
     calculator_saveFormula?: boolean;
     calculator_fertigranP?: boolean;
     calculator_profitabilityCheck?: boolean;
+    calculator_roundBatch?: boolean;
     calculator_extraProducts?: boolean;
     calculator_overrideGuaranteeDivergence?: boolean;
     // Sub-permissões de Histórico
@@ -479,6 +480,17 @@ export interface TargetFormula {
    * resultado mais próximo (o da sugestão). Não pode ser salva assim.
    */
   notClosed?: boolean;
+  /** Calculadora de teste: batida em kg inteiros (botão "Arredondar batida"). */
+  arredondarBatida?: boolean;
+  /** Resultado do último arredondamento (o que mudou em relação à fórmula com decimais). */
+  arredondamento?: {
+    status: 'mesmos_produtos' | 'trocou_produtos' | 'nao_fecha';
+    /** Quantidades da fórmula com decimais, por produto (kg). */
+    quantidadesSemArredondar: Record<string, number>;
+    custoBaseSemArredondar: number;
+    entraram: string[];
+    sairam: string[];
+  };
   guaranteeDivergenceAuthorization?: {
     authorizedByUserId: string;
     authorizedByUserName: string;

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRightLeft,
@@ -47,9 +47,12 @@ import {
   splitFormulaTarget,
   type NpkDraft,
   type NutrientStatus,
+  formatGuaranteePoints,
+  type GuaranteeContribution,
 } from './betaCalculatorModel';
 import BetaConditionsPanel from './BetaConditionsPanel';
 import GuaranteeSumStrip from './GuaranteeSumStrip';
+import { Switch } from '../products/catalogUi';
 import { isZeroText } from '../ui/NumericInput';
 import { buildGuaranteeBreakdown, type GuaranteeRow } from '../../utils/guaranteeBreakdown';
 import type { BetaCalculator } from './SimplifiedCalculatorBeta';
@@ -74,6 +77,8 @@ interface BetaFormulaCardProps {
   formulaLocked?: boolean;
   /** Abre a análise de rentabilidade; ausente quando o usuário não tem permissão. */
   onOpenProfitability?: () => void;
+  /** Mostra o botão "Arredondar batida" (permissão própria). */
+  canRoundBatch?: boolean;
 }
 
 const NUTRIENT_STYLES = {
@@ -94,6 +99,23 @@ const STATUS_BADGE: Record<NutrientStatus, { text: string; className: string } |
   above: { text: 'acima', className: 'text-amber-700' },
   below: { text: 'abaixo', className: 'text-red-700' },
 };
+
+/** "N 1,61 · P 7,59": pontos de garantia que o produto leva, só dos nutrientes que tem. */
+function GuaranteeList({ items }: { items: GuaranteeContribution[] }) {
+  if (items.length === 0) return <span className="text-stone-400">—</span>;
+  return (
+    <span className="inline-flex flex-wrap gap-x-2 gap-y-0.5 whitespace-nowrap tabular-nums">
+      {items.map((item) => (
+        <span key={item.label}>
+          <strong className={NUTRIENT_STYLES[item.label as NutrientKey]?.text ?? 'text-cyan-700'}>
+            {item.label}
+          </strong>{' '}
+          <span className="text-stone-700">{formatGuaranteePoints(item.value)}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
 
 function RailButton({
   icon: Icon,
@@ -238,6 +260,7 @@ export default function BetaFormulaCard({
   onDuplicate,
   formulaLocked = false,
   onOpenProfitability,
+  canRoundBatch = false,
 }: BetaFormulaCardProps) {
   const {
     macros,
@@ -282,6 +305,33 @@ export default function BetaFormulaCard({
   }, [calculation.formula]);
 
   const composition = useMemo(() => buildCompositionTable(calculation), [calculation]);
+  const rounding = calculation.arredondamento;
+  const showRounding = Boolean(
+    calculation.arredondarBatida && rounding && rounding.status !== 'nao_fecha'
+  );
+  const roundingNames = useMemo(() => {
+    const all = [...(calculation.macros || []), ...(calculation.micros || [])];
+    const name = (id: string) => all.find((material) => material.id === id)?.name ?? id;
+    return {
+      entraram: (rounding?.entraram ?? []).map(name),
+      sairam: (rounding?.sairam ?? []).map((id) => ({
+        id,
+        name: name(id),
+        quantity: rounding?.quantidadesSemArredondar[id] ?? 0,
+      })),
+    };
+  }, [calculation.macros, calculation.micros, rounding]);
+
+  // Ligar/desligar o arredondamento recalcula a fórmula (se ela já foi calculada).
+  const roundingToggleMounted = useRef(false);
+  useEffect(() => {
+    if (!roundingToggleMounted.current) {
+      roundingToggleMounted.current = true;
+      return;
+    }
+    if (calculation.summary || calculation.notClosed) calculateFormula(calculation.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [calculation.arredondarBatida]);
 
   const availableProducts = useMemo(
     () =>
@@ -335,6 +385,7 @@ export default function BetaFormulaCard({
               summary: undefined,
               approximation: undefined,
               notClosed: undefined,
+              arredondamento: undefined,
             }
           : item
       )
@@ -399,6 +450,7 @@ export default function BetaFormulaCard({
                 summary: undefined,
                 approximation: undefined,
                 notClosed: undefined,
+                arredondamento: undefined,
               }
       )
     );
@@ -621,6 +673,18 @@ export default function BetaFormulaCard({
               );
             })}
           </div>
+          {canRoundBatch && !isFreeProducts && (
+            <div className="rounded-2xl bg-stone-50 px-3 py-2 ring-1 ring-stone-200">
+              <Switch
+                checked={Boolean(calculation.arredondarBatida)}
+                onChange={(checked) =>
+                  updateCalculation(calculation.id, 'arredondarBatida', checked)
+                }
+                label="Arredondar batida"
+                description="kg inteiros, sem número quebrado"
+              />
+            </div>
+          )}
         </header>
 
         {/* Alvos na mesma linha: N-P-K, secundários, categoria e busca */}
@@ -1087,6 +1151,67 @@ export default function BetaFormulaCard({
           </section>
         )}
 
+        {/* Arredondamento da batida (kg inteiros) */}
+        {calculation.arredondarBatida && rounding && summary && (
+          <section
+            role="status"
+            className={`flex items-start gap-2.5 rounded-2xl border p-3.5 text-sm ${
+              rounding.status === 'mesmos_produtos'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                : rounding.status === 'trocou_produtos'
+                  ? 'border-amber-200 bg-amber-50 text-amber-900'
+                  : 'border-red-200 bg-red-50 text-red-900'
+            }`}
+          >
+            {rounding.status === 'nao_fecha' ? (
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            ) : (
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+            )}
+            <p>
+              {rounding.status === 'mesmos_produtos' && (
+                <>
+                  <strong>Arredondada com os mesmos produtos.</strong> As garantias continuam dentro
+                  da faixa.
+                </>
+              )}
+              {rounding.status === 'trocou_produtos' && (
+                <>
+                  <strong>Para fechar arredondada, a batida mudou:</strong>{' '}
+                  {[
+                    roundingNames.sairam.length
+                      ? `saiu ${roundingNames.sairam
+                          .map((item) => `${item.name} (${formatKg(item.quantity)})`)
+                          .join(', ')
+                          .replace(/, ([^,]*)$/, ' e $1')}`
+                      : '',
+                    roundingNames.entraram.length
+                      ? `entrou ${roundingNames.entraram.join(', ').replace(/, ([^,]*)$/, ' e $1')}`
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' e ')}
+                  .
+                </>
+              )}
+              {rounding.status === 'nao_fecha' && (
+                <>
+                  <strong>Não fecha em kg inteiros</strong> com os produtos disponíveis e os limites
+                  de mínimo e máximo. Mantida a batida com decimais.
+                </>
+              )}{' '}
+              {rounding.status !== 'nao_fecha' && (
+                <span className="whitespace-nowrap">
+                  Custo base {formatMoney(rounding.custoBaseSemArredondar, currency)} →{' '}
+                  <strong>{formatMoney(summary.baseCost, currency)}</strong> (
+                  {summary.baseCost - rounding.custoBaseSemArredondar >= 0 ? '+' : ''}
+                  {formatMoney(summary.baseCost - rounding.custoBaseSemArredondar, currency)}/t).
+                </span>
+              )}
+            </p>
+          </section>
+        )}
+
         {/* Garantias obtidas */}
         {summary && (
           <section>
@@ -1132,14 +1257,23 @@ export default function BetaFormulaCard({
                   <tr className="text-right text-xs font-bold uppercase tracking-wide text-stone-500">
                     <th className="px-4 pb-2 pt-3 text-left">Produto</th>
                     <th className="px-3 pb-2 pt-3">Quantidade</th>
+                    {showRounding && <th className="px-3 pb-2 pt-3">Sem arredondar</th>}
                     <th className="px-3 pb-2 pt-3">%</th>
+                    <th className="px-3 pb-2 pt-3 text-left">Garantia</th>
                     <th className="px-3 pb-2 pt-3">Preço do produto</th>
                     <th className="px-4 pb-2 pt-3">Valor na batida</th>
                   </tr>
                 </thead>
                 <tbody>
                   {composition.rows.map((row) => (
-                    <tr key={row.id} className="border-t border-stone-100 text-right tabular-nums">
+                    <tr
+                      key={row.id}
+                      className={`border-t border-stone-100 text-right tabular-nums ${
+                        showRounding && rounding?.entraram.includes(row.id)
+                          ? 'bg-emerald-50/70'
+                          : ''
+                      }`}
+                    >
                       <td className="px-4 py-2.5 text-left font-semibold text-stone-800">
                         <span
                           className={`mr-2 inline-block h-2 w-2 rounded-full align-middle ${
@@ -1162,16 +1296,31 @@ export default function BetaFormulaCard({
                             preço manual
                           </span>
                         )}
+                        {showRounding && rounding?.entraram.includes(row.id) && (
+                          <span className="ml-2 rounded bg-emerald-200 px-1.5 py-0.5 text-xs font-bold text-emerald-900">
+                            entrou
+                          </span>
+                        )}
                       </td>
                       <td className="px-3 py-2.5 font-black text-stone-900">
                         {formatKg(row.quantity)}
                       </td>
+                      {showRounding && (
+                        <td className="px-3 py-2.5 text-stone-400">
+                          {rounding?.quantidadesSemArredondar[row.id]
+                            ? formatKg(rounding.quantidadesSemArredondar[row.id])
+                            : '—'}
+                        </td>
+                      )}
                       <td className="whitespace-nowrap px-3 py-2.5 text-stone-600">
                         {formatPercent(row.percent)}
                         <span
                           className="ml-2 inline-block h-1.5 rounded-full bg-emerald-200 align-middle"
                           style={{ width: `${Math.max(2, Math.round(row.percent * 0.8))}px` }}
                         />
+                      </td>
+                      <td className="px-3 py-2.5 text-left text-sm">
+                        <GuaranteeList items={row.guarantees} />
                       </td>
                       <td className="whitespace-nowrap px-3 py-2.5 text-stone-600">
                         {formatMoney(row.price, currency)}/t
@@ -1181,12 +1330,32 @@ export default function BetaFormulaCard({
                       </td>
                     </tr>
                   ))}
+                  {showRounding &&
+                    roundingNames.sairam.map((item) => (
+                      <tr
+                        key={`saiu-${item.id}`}
+                        className="border-t border-stone-100 bg-red-50/60 text-right tabular-nums"
+                      >
+                        <td className="px-4 py-2.5 text-left font-semibold text-stone-500">
+                          <span className="mr-2 inline-block h-2 w-2 rounded-full bg-stone-300 align-middle" />
+                          {item.name}
+                          <span className="ml-2 rounded bg-red-200 px-1.5 py-0.5 text-xs font-bold text-red-900">
+                            saiu
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 font-black text-red-700">0 kg</td>
+                        <td className="px-3 py-2.5 text-stone-400">{formatKg(item.quantity)}</td>
+                        <td colSpan={4} />
+                      </tr>
+                    ))}
                 </tbody>
                 <tfoot>
                   <tr className="border-t border-emerald-200 bg-emerald-50 text-right font-black tabular-nums">
                     <td className="px-4 py-3 text-left">Total</td>
                     <td className="px-3 py-3">{formatKg(composition.totalQuantity)}</td>
+                    {showRounding && <td className="px-3 py-3 text-stone-500">1.000 kg</td>}
                     <td className="px-3 py-3">100</td>
+                    <td />
                     <td />
                     <td className="px-4 py-3 text-emerald-800">
                       {formatMoney(composition.totalValue, currency)}
@@ -1208,6 +1377,11 @@ export default function BetaFormulaCard({
                     <span className="text-right text-sm tabular-nums text-stone-400">
                       {formatMoney(row.price, currency)}/t
                     </span>
+                    {row.guarantees.length > 0 && (
+                      <span className="col-span-2 text-xs">
+                        <GuaranteeList items={row.guarantees} />
+                      </span>
+                    )}
                   </li>
                 ))}
                 <li className="flex justify-between bg-emerald-50 px-4 py-3 font-black">
