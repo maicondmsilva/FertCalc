@@ -11,7 +11,9 @@ import {
   ChevronDown,
   FileText,
   Loader2,
+  Forward,
   Maximize2,
+  Mic,
   MessageCircle,
   Minimize2,
   MoreHorizontal,
@@ -48,6 +50,7 @@ import {
   createGroupChat,
   deleteChatConversation,
   deleteChatMessage,
+  forwardChatMessage,
   editChatMessage,
   getChatMessageReceipts,
   getChatPinnedMessage,
@@ -86,11 +89,21 @@ import {
 import { useToast } from '../Toast';
 import ChatEmojiPicker from './ChatEmojiPicker';
 import ChatRecordCard from './ChatRecordCard';
+import ChatAudioPlayer from './ChatAudioPlayer';
+import {
+  MAX_VOICE_SECONDS,
+  formatDuration,
+  useVoiceRecorder,
+  voiceRecordingSupported,
+} from './useVoiceRecorder';
 import { navigateInsideApp } from '../notifications/NotificationCard';
 import {
   CHAT_STICKERS,
   buildTimeline,
   filterConversations,
+  forwardBody,
+  parseForwarded,
+  VOICE_BODY,
   filterMentionCandidates,
   extractRecordRefs,
   mentionQueryAt,
@@ -267,7 +280,7 @@ function playChatSound() {
 }
 
 export default function ChatWidget({ currentUser }: ChatWidgetProps) {
-  const { showError } = useToast();
+  const { showError, showSuccess } = useToast();
   const [isOpen, setIsOpen] = useState(false);
   const [showContacts, setShowContacts] = useState(false);
   const [creatingGroup, setCreatingGroup] = useState(false);
@@ -360,6 +373,11 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
     null
   );
   const [globalResults, setGlobalResults] = useState<ChatMessageSearchResult[]>([]);
+  const [forwarding, setForwarding] = useState<ChatMessage | null>(null);
+  const [forwardTargets, setForwardTargets] = useState<string[]>([]);
+  const [forwardSearch, setForwardSearch] = useState('');
+  const [sendingForward, setSendingForward] = useState(false);
+  const [canRecordVoice] = useState(voiceRecordingSupported);
   const [memberNames, setMemberNames] = useState<Record<string, string>>({});
   const [notificationPermission, setNotificationPermission] = useState<string>(() =>
     typeof window !== 'undefined' && 'Notification' in window
@@ -1372,6 +1390,72 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
     });
   };
 
+  /** Envia o áudio gravado como anexo (mesmas regras dos anexos). */
+  const sendVoice = async (file: File) => {
+    const conversation = selectedRef.current;
+    if (!conversation || !currentUser.organizationId || sendingRef.current) return;
+    sendingRef.current = true;
+    stickToBottomRef.current = true;
+    setUploadingFiles(true);
+    try {
+      const saved = await sendChatMessageWithAttachments({
+        conversationId: conversation.conversationId,
+        organizationId: currentUser.organizationId,
+        userId: currentUser.id,
+        body: VOICE_BODY,
+        clientMessageId: crypto.randomUUID(),
+        files: [file],
+        replyToMessageId: replyingTo?.id,
+      });
+      setMessages((current) => mergeMessages(current, [saved]));
+      setReplyingTo(null);
+      await refreshAttachments(conversation.conversationId);
+      await refreshConversations();
+    } catch (error) {
+      console.error('[Chat] Falha ao enviar áudio:', error);
+      showError(
+        error instanceof Error && error.message.includes('limite')
+          ? error.message
+          : 'Não foi possível enviar o áudio.'
+      );
+    } finally {
+      sendingRef.current = false;
+      setUploadingFiles(false);
+    }
+  };
+
+  const recorder = useVoiceRecorder((file) => void sendVoice(file));
+
+  const handleForward = async () => {
+    if (!forwarding || forwardTargets.length === 0 || !currentUser.organizationId) return;
+    setSendingForward(true);
+    try {
+      const original = parseForwarded(forwarding.body);
+      const originalSender =
+        original.from ??
+        (forwarding.senderId === currentUser.id
+          ? currentUser.name
+          : memberNames[forwarding.senderId] || selected?.contactName || 'Alguém');
+      const result = await forwardChatMessage({
+        body: forwardBody(originalSender, forwarding.body),
+        attachments: attachments[forwarding.id] ?? [],
+        targetConversationIds: forwardTargets,
+        organizationId: currentUser.organizationId,
+        userId: currentUser.id,
+      });
+      if (result.failed > 0) {
+        showError(`Não foi possível encaminhar para ${result.failed} conversa(s).`);
+      }
+      if (result.sent > 0) {
+        showSuccess(`Mensagem encaminhada para ${result.sent} conversa(s).`);
+      }
+      setForwarding(null);
+      await refreshConversations();
+    } finally {
+      setSendingForward(false);
+    }
+  };
+
   const sendSticker = async (stickerId: string) => {
     if (!selected || sendingRef.current) return;
     sendingRef.current = true;
@@ -2162,11 +2246,13 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
                             const { message, first, last } = item;
                             const mine = message.senderId === currentUser.id;
                             const deleted = Boolean(message.deletedAt);
-                            const sticker = deleted ? null : stickerFromBody(message.body);
+                            const forwarded = parseForwarded(message.body);
+                            const sticker = deleted ? null : stickerFromBody(forwarded.body);
                             const canEdit =
                               mine &&
                               !deleted &&
                               !sticker &&
+                              !forwarded.from &&
                               Date.now() - new Date(message.createdAt).getTime() <= 15 * 60 * 1000;
                             const receipt = receipts[message.id];
                             const senderName = memberNames[message.senderId];
@@ -2202,6 +2288,14 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
                                   {showSender && senderName && !sticker && (
                                     <p className="mb-0.5 text-xs font-bold text-sky-700">
                                       {senderName}
+                                    </p>
+                                  )}
+                                  {!deleted && forwarded.from && (
+                                    <p
+                                      className={`mb-1 flex items-center gap-1 text-[11px] italic ${mine ? 'text-emerald-100' : 'text-stone-500'}`}
+                                    >
+                                      <Forward className="h-3 w-3" /> Encaminhada · original de{' '}
+                                      {forwarded.from}
                                     </p>
                                   )}
                                   {editingMessageId === message.id ? (
@@ -2253,7 +2347,8 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
                                     </div>
                                   ) : (
                                     <>
-                                      {(deleted || message.body !== '📎 Anexo') && (
+                                      {(deleted ||
+                                        !['📎 Anexo', VOICE_BODY].includes(forwarded.body)) && (
                                         <>
                                           {!deleted && message.replyPreviewBody && (
                                             <button
@@ -2286,10 +2381,10 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
                                           >
                                             {deleted
                                               ? 'Mensagem excluída'
-                                              : renderBody(message.body, mine)}
+                                              : renderBody(forwarded.body, mine)}
                                           </p>
                                           {!deleted &&
-                                            extractRecordRefs(message.body).map((recordRef) => (
+                                            extractRecordRefs(forwarded.body).map((recordRef) => (
                                               <ChatRecordCard
                                                 key={recordRef.token}
                                                 recordRef={recordRef}
@@ -2305,8 +2400,16 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
                                       {!deleted && (attachments[message.id]?.length ?? 0) > 0 && (
                                         <div className="mt-2 space-y-1.5">
                                           {attachments[message.id].map((attachment) =>
-                                            attachment.mimeType.startsWith('image/') &&
+                                            attachment.mimeType.startsWith('audio/') &&
                                             attachment.signedUrl ? (
+                                              <ChatAudioPlayer
+                                                key={attachment.id}
+                                                id={attachment.id}
+                                                src={attachment.signedUrl}
+                                                mine={mine}
+                                              />
+                                            ) : attachment.mimeType.startsWith('image/') &&
+                                              attachment.signedUrl ? (
                                               <a
                                                 key={attachment.id}
                                                 href={attachment.signedUrl}
@@ -2365,6 +2468,18 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
                                         }
                                       >
                                         <Pin className="h-3.5 w-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setForwarding(message);
+                                          setForwardTargets([]);
+                                          setForwardSearch('');
+                                        }}
+                                        className="rounded p-1 hover:bg-stone-100"
+                                        aria-label="Encaminhar mensagem"
+                                      >
+                                        <Forward className="h-3.5 w-3.5" />
                                       </button>
                                       <button
                                         type="button"
@@ -2712,94 +2827,145 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
                           </button>
                         </div>
                       )}
-                      <div className="flex items-end gap-1 rounded-2xl bg-stone-50 p-1.5 ring-1 ring-stone-200 focus-within:ring-emerald-400">
-                        <input
-                          ref={fileInputRef}
-                          type="file"
-                          multiple
-                          className="sr-only"
-                          accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,text/plain,text/csv,.doc,.docx,.xls,.xlsx,.ppt,.pptx"
-                          onChange={(event) => {
-                            addPendingFiles(Array.from(event.target.files ?? []));
-                            event.target.value = '';
-                          }}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => fileInputRef.current?.click()}
-                          className={iconButton}
-                          aria-label="Anexar arquivos"
+                      {recorder.error && recorder.state !== 'recording' && (
+                        <p className="mb-2 text-xs font-semibold text-red-700">{recorder.error}</p>
+                      )}
+                      {recorder.state === 'recording' ? (
+                        <div
+                          className="flex items-center gap-3 rounded-2xl bg-red-50 p-1.5 ring-1 ring-red-200"
+                          role="status"
+                          aria-label="Gravando mensagem de voz"
                         >
-                          <Paperclip className="h-5 w-5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setShowEmojis((value) => !value)}
-                          className={`${iconButton} ${showEmojis ? 'bg-emerald-100 text-emerald-700' : ''}`}
-                          aria-label="Escolher emoji"
-                        >
-                          <Smile className="h-5 w-5" />
-                        </button>
-                        <textarea
-                          ref={composerRef}
-                          aria-label="Mensagem do chat"
-                          value={draft}
-                          onChange={(event) => {
-                            handleDraftChange(event.target.value);
-                            const found = mentionQueryAt(
-                              event.target.value,
-                              event.target.selectionStart ?? event.target.value.length
-                            );
-                            setMention(found ? { ...found, index: 0 } : null);
-                          }}
-                          onKeyDown={(event) => {
-                            if (mention && mentionCandidates.length > 0) {
-                              if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                                event.preventDefault();
-                                const step = event.key === 'ArrowDown' ? 1 : -1;
-                                setMention({
-                                  ...mention,
-                                  index:
-                                    (mention.index + step + mentionCandidates.length) %
-                                    mentionCandidates.length,
-                                });
-                                return;
-                              }
-                              if (event.key === 'Enter' || event.key === 'Tab') {
-                                event.preventDefault();
-                                insertMention(mentionCandidates[mention.index].name);
-                                return;
-                              }
-                              if (event.key === 'Escape') {
-                                event.preventDefault();
-                                event.stopPropagation();
-                                setMention(null);
-                                return;
-                              }
+                          <button
+                            type="button"
+                            onClick={recorder.cancel}
+                            className="flex h-9 w-9 items-center justify-center rounded-xl text-red-600 hover:bg-red-100"
+                            aria-label="Cancelar gravação"
+                          >
+                            <Trash2 className="h-5 w-5" />
+                          </button>
+                          <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-600" />
+                          <span className="font-mono text-sm font-bold text-red-700">
+                            {formatDuration(recorder.seconds)}
+                          </span>
+                          <span className="ml-auto hidden text-xs text-red-700 sm:inline">
+                            Gravando… máx. {MAX_VOICE_SECONDS / 60} min
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void recorder.stop().then((file) => file && void sendVoice(file))
                             }
-                            if (event.key === 'Enter' && !event.shiftKey) {
-                              event.preventDefault();
-                              void handleSend();
-                            }
-                          }}
-                          rows={1}
-                          className="max-h-36 min-h-9 flex-1 resize-none border-0 bg-transparent px-2 py-2 text-sm leading-5 outline-none transition-[height]"
-                          placeholder="Mensagem"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => void handleSend()}
-                          disabled={(!draft.trim() && pendingFiles.length === 0) || uploadingFiles}
-                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-sm hover:bg-emerald-700 disabled:bg-stone-300"
-                          aria-label="Enviar mensagem"
-                        >
-                          {uploadingFiles ? (
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                          ) : (
+                            className="ml-auto flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-sm hover:bg-emerald-700 sm:ml-0"
+                            aria-label="Enviar mensagem de voz"
+                          >
                             <Send className="h-4 w-4" />
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-end gap-1 rounded-2xl bg-stone-50 p-1.5 ring-1 ring-stone-200 focus-within:ring-emerald-400">
+                          <input
+                            ref={fileInputRef}
+                            type="file"
+                            multiple
+                            className="sr-only"
+                            accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,text/plain,text/csv,.doc,.docx,.xls,.xlsx,.ppt,.pptx"
+                            onChange={(event) => {
+                              addPendingFiles(Array.from(event.target.files ?? []));
+                              event.target.value = '';
+                            }}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => fileInputRef.current?.click()}
+                            className={iconButton}
+                            aria-label="Anexar arquivos"
+                          >
+                            <Paperclip className="h-5 w-5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setShowEmojis((value) => !value)}
+                            className={`${iconButton} ${showEmojis ? 'bg-emerald-100 text-emerald-700' : ''}`}
+                            aria-label="Escolher emoji"
+                          >
+                            <Smile className="h-5 w-5" />
+                          </button>
+                          <textarea
+                            ref={composerRef}
+                            aria-label="Mensagem do chat"
+                            value={draft}
+                            onChange={(event) => {
+                              handleDraftChange(event.target.value);
+                              const found = mentionQueryAt(
+                                event.target.value,
+                                event.target.selectionStart ?? event.target.value.length
+                              );
+                              setMention(found ? { ...found, index: 0 } : null);
+                            }}
+                            onKeyDown={(event) => {
+                              if (mention && mentionCandidates.length > 0) {
+                                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                                  event.preventDefault();
+                                  const step = event.key === 'ArrowDown' ? 1 : -1;
+                                  setMention({
+                                    ...mention,
+                                    index:
+                                      (mention.index + step + mentionCandidates.length) %
+                                      mentionCandidates.length,
+                                  });
+                                  return;
+                                }
+                                if (event.key === 'Enter' || event.key === 'Tab') {
+                                  event.preventDefault();
+                                  insertMention(mentionCandidates[mention.index].name);
+                                  return;
+                                }
+                                if (event.key === 'Escape') {
+                                  event.preventDefault();
+                                  event.stopPropagation();
+                                  setMention(null);
+                                  return;
+                                }
+                              }
+                              if (event.key === 'Enter' && !event.shiftKey) {
+                                event.preventDefault();
+                                void handleSend();
+                              }
+                            }}
+                            rows={1}
+                            className="max-h-36 min-h-9 flex-1 resize-none border-0 bg-transparent px-2 py-2 text-sm leading-5 outline-none transition-[height]"
+                            placeholder="Mensagem"
+                          />
+                          {canRecordVoice && !draft.trim() && pendingFiles.length === 0 && (
+                            <button
+                              type="button"
+                              onClick={() => void recorder.start()}
+                              disabled={uploadingFiles}
+                              className={iconButton}
+                              aria-label="Gravar mensagem de voz"
+                              title="Gravar mensagem de voz"
+                            >
+                              <Mic className="h-5 w-5" />
+                            </button>
                           )}
-                        </button>
-                      </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleSend()}
+                            disabled={
+                              (!draft.trim() && pendingFiles.length === 0) || uploadingFiles
+                            }
+                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-sm hover:bg-emerald-700 disabled:bg-stone-300"
+                            aria-label="Enviar mensagem"
+                          >
+                            {uploadingFiles ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                              <Send className="h-4 w-4" />
+                            )}
+                          </button>
+                        </div>
+                      )}
                       {(uploadingFiles || draft.length > 3500) && (
                         <p className="mt-1 text-right text-[10px] text-stone-400">
                           {uploadingFiles
@@ -2881,6 +3047,87 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
               </div>
             )}
           </div>
+          {forwarding && (
+            <div className="absolute inset-0 z-30 flex items-center justify-center p-4">
+              <button
+                type="button"
+                className="absolute inset-0 cursor-default bg-black/40"
+                onClick={() => !sendingForward && setForwarding(null)}
+                aria-label="Fechar encaminhar"
+              />
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="forward-title"
+                className="relative flex max-h-[85%] w-full max-w-sm flex-col rounded-2xl bg-white p-4 shadow-2xl"
+              >
+                <div className="flex items-center justify-between">
+                  <h3 id="forward-title" className="font-black text-stone-900">
+                    Encaminhar mensagem
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setForwarding(null)}
+                    disabled={sendingForward}
+                    aria-label="Fechar encaminhar"
+                    className="rounded p-1 text-stone-400 hover:bg-stone-100"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <p className="mt-2 line-clamp-2 rounded-xl bg-stone-50 p-2 text-xs text-stone-600 ring-1 ring-stone-200">
+                  {previewText(forwarding.body) || 'Anexo'}
+                </p>
+                <label className="mt-3 flex items-center gap-2 rounded-xl px-3 py-2 ring-1 ring-stone-200 focus-within:ring-emerald-400">
+                  <Search className="h-4 w-4 text-stone-400" />
+                  <input
+                    value={forwardSearch}
+                    onChange={(event) => setForwardSearch(event.target.value)}
+                    placeholder="Buscar conversa"
+                    aria-label="Buscar conversa para encaminhar"
+                    className="min-w-0 flex-1 bg-transparent text-sm outline-none"
+                  />
+                </label>
+                <div className="mt-2 min-h-0 flex-1 overflow-y-auto">
+                  {filterConversations(conversations, 'todas', forwardSearch).map((item) => {
+                    const checked = forwardTargets.includes(item.conversationId);
+                    return (
+                      <label
+                        key={item.conversationId}
+                        className="flex cursor-pointer items-center gap-3 rounded-xl px-2 py-1.5 hover:bg-stone-50"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setForwardTargets((current) =>
+                              checked
+                                ? current.filter((id) => id !== item.conversationId)
+                                : [...current, item.conversationId]
+                            )
+                          }
+                          className="h-4 w-4 accent-emerald-600"
+                        />
+                        {renderAvatar(item, 'h-8 w-8 text-xs')}
+                        <span className="truncate text-sm font-semibold">{item.contactName}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleForward()}
+                  disabled={forwardTargets.length === 0 || sendingForward}
+                  className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-2 text-sm font-bold text-white disabled:bg-stone-300"
+                >
+                  {sendingForward && <Loader2 className="h-4 w-4 animate-spin" />}
+                  {forwardTargets.length > 1
+                    ? `Encaminhar para ${forwardTargets.length} conversas`
+                    : 'Encaminhar'}
+                </button>
+              </div>
+            </div>
+          )}
           {confirmDeleteMessageId && (
             <div className="absolute inset-0 z-30 flex items-center justify-center p-4">
               <button

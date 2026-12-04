@@ -216,12 +216,36 @@ export function stickerFromBody(body?: string | null): ChatSticker | null {
   return id ? (CHAT_STICKERS.find((sticker) => sticker.id === id) ?? null) : null;
 }
 
+/** Texto das mensagens que são só um áudio gravado. */
+export const VOICE_BODY = '🎤 Áudio';
+
+const FORWARD_RE = /^\[\[encaminhada:([^\]\n]{1,80})\]\]\n?/;
+
+/** Mensagem encaminhada: guarda quem escreveu o original na primeira linha. */
+export function forwardBody(originalSender: string, body: string): string {
+  const inner = parseForwarded(body);
+  const from =
+    (inner.from ?? originalSender)
+      .replace(/[\]\n]/g, ' ')
+      .trim()
+      .slice(0, 80) || 'Alguém';
+  return `[[encaminhada:${from}]]\n${inner.body}`.slice(0, 4000);
+}
+
+/** Separa a marca de encaminhada (de quem era o original) do texto. */
+export function parseForwarded(body?: string | null): { from: string | null; body: string } {
+  const text = body ?? '';
+  const match = text.match(FORWARD_RE);
+  return match ? { from: match[1], body: text.slice(match[0].length) } : { from: null, body: text };
+}
+
 /** Texto curto para a lista de conversas, avisos e respostas. */
 export function previewText(body?: string | null): string {
   if (!body) return '';
-  const sticker = stickerFromBody(body);
-  if (sticker) return `${sticker.emoji} Figurinha`;
-  return body;
+  const { from, body: inner } = parseForwarded(body);
+  const sticker = stickerFromBody(inner);
+  const text = sticker ? `${sticker.emoji} Figurinha` : inner;
+  return from ? `↪ ${text}` : text;
 }
 
 export type ConversationFilter = 'todas' | 'nao-lidas' | 'grupos' | 'fixadas';

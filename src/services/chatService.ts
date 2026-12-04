@@ -31,6 +31,12 @@ const CHAT_ATTACHMENT_TYPES = new Set([
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'application/vnd.ms-powerpoint',
   'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  // Mensagens de voz (Chrome/Firefox gravam webm/ogg; Safari, mp4).
+  'audio/webm',
+  'audio/ogg',
+  'audio/mp4',
+  'audio/mpeg',
+  'audio/aac',
 ]);
 
 export async function updateChatPreferences(
@@ -354,6 +360,66 @@ export async function sendChatMessageWithAttachments(input: {
     }
     throw error;
   }
+}
+
+/**
+ * Encaminha uma mensagem para outras conversas. Os anexos são copiados para a
+ * pasta da conversa de destino (quem está lá precisa conseguir abrir) e a
+ * mensagem é enviada pelas mesmas funções do banco que validam o acesso.
+ */
+export async function forwardChatMessage(input: {
+  body: string;
+  attachments: Pick<ChatAttachment, 'storagePath' | 'fileName' | 'mimeType' | 'sizeBytes'>[];
+  targetConversationIds: string[];
+  organizationId: string;
+  userId: string;
+}): Promise<{ sent: number; failed: number }> {
+  let sent = 0;
+  let failed = 0;
+  for (const conversationId of input.targetConversationIds) {
+    const copiedPaths: string[] = [];
+    try {
+      const attachments = [];
+      for (const attachment of input.attachments) {
+        const extension = attachment.storagePath.includes('.')
+          ? `.${attachment.storagePath.split('.').pop()}`
+          : '';
+        const target = `${input.organizationId}/${conversationId}/${input.userId}/${crypto.randomUUID()}${extension}`;
+        const { error } = await supabase.storage
+          .from(CHAT_ATTACHMENT_BUCKET)
+          .copy(attachment.storagePath, target);
+        if (error) throw error;
+        copiedPaths.push(target);
+        attachments.push({
+          storage_path: target,
+          file_name: attachment.fileName,
+          mime_type: attachment.mimeType,
+          size_bytes: attachment.sizeBytes,
+        });
+      }
+      const { error } = attachments.length
+        ? await supabase.rpc('send_chat_message_with_attachments', {
+            p_conversation_id: conversationId,
+            p_body: input.body,
+            p_client_message_id: crypto.randomUUID(),
+            p_attachments: attachments,
+          })
+        : await supabase.rpc('send_chat_message', {
+            p_conversation_id: conversationId,
+            p_body: input.body,
+            p_client_message_id: crypto.randomUUID(),
+          });
+      if (error) throw error;
+      sent += 1;
+    } catch (error) {
+      console.error('[Chat] Falha ao encaminhar:', error);
+      if (copiedPaths.length) {
+        await supabase.storage.from(CHAT_ATTACHMENT_BUCKET).remove(copiedPaths);
+      }
+      failed += 1;
+    }
+  }
+  return { sent, failed };
 }
 
 export async function toggleChatMessageReaction(

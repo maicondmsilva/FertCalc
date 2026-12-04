@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { User } from '../../types';
 
@@ -40,6 +40,7 @@ const mocks = vi.hoisted(() => ({
   pinChatMessage: vi.fn(),
   notifyChatMentions: vi.fn(),
   getChatRecordSummary: vi.fn(),
+  forwardChatMessage: vi.fn(),
   showError: vi.fn(),
 }));
 
@@ -66,6 +67,7 @@ vi.mock('../../services/chatService', () => ({
   pinChatMessage: mocks.pinChatMessage,
   notifyChatMentions: mocks.notifyChatMentions,
   getChatRecordSummary: mocks.getChatRecordSummary,
+  forwardChatMessage: mocks.forwardChatMessage,
   renameGroupChat: mocks.renameGroupChat,
   subscribeToChatMessages: mocks.subscribeToChatMessages,
   subscribeToChatReactions: mocks.subscribeToChatReactions,
@@ -581,5 +583,55 @@ describe('ChatWidget resiliente', () => {
     fireEvent.click(await screen.findByText('Maria'));
     expect(await screen.findByText('CAR-2026-0007 · Em carregamento')).toBeDefined();
     expect(mocks.getChatRecordSummary).toHaveBeenCalledWith('carregamento', 'CAR-2026-0007');
+  });
+
+  it('encaminha uma mensagem para outras conversas', async () => {
+    const outra = {
+      ...conversation,
+      conversationId: 'conversation-2',
+      contactId: 'user-3',
+      contactName: 'João',
+      lastMessageBody: 'Oi',
+    };
+    mocks.listChatConversations.mockResolvedValue([conversation, outra]);
+    mocks.forwardChatMessage.mockResolvedValue({ sent: 1, failed: 0 });
+    await openConversation();
+    fireEvent.click(screen.getByLabelText('Encaminhar mensagem'));
+    const dialog = await screen.findByRole('dialog', { name: 'Encaminhar mensagem' });
+    fireEvent.click(within(dialog).getByText('João'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Encaminhar' }));
+    await waitFor(() =>
+      expect(mocks.forwardChatMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: '[[encaminhada:Maria]]\nMensagem anterior',
+          targetConversationIds: ['conversation-2'],
+        })
+      )
+    );
+  });
+
+  it('mostra o selo de encaminhada e o player de áudio', async () => {
+    mocks.listChatMessages.mockResolvedValue([
+      { ...message, body: '[[encaminhada:Ana Souza]]\nCarreta chega 7h' },
+      { ...message, id: 'message-audio', body: '🎤 Áudio', createdAt: '2026-09-23T10:01:00.000Z' },
+    ]);
+    mocks.listChatMessageAttachments.mockResolvedValue([
+      {
+        id: 'att-1',
+        messageId: 'message-audio',
+        fileName: 'audio.webm',
+        mimeType: 'audio/webm',
+        sizeBytes: 1000,
+        storagePath: 'x',
+        signedUrl: 'https://exemplo/audio.webm',
+      },
+    ]);
+    render(<ChatWidget currentUser={currentUser} />);
+    fireEvent.click(screen.getByLabelText('Abrir chat interno'));
+    fireEvent.click(await screen.findByText('Maria'));
+    expect(await screen.findByText(/Encaminhada · original de/)).toBeDefined();
+    expect(screen.getByText('Carreta chega 7h')).toBeDefined();
+    expect(await screen.findByLabelText('Ouvir áudio')).toBeDefined();
+    expect(screen.queryByText('🎤 Áudio')).toBeNull();
   });
 });
