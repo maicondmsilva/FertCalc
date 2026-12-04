@@ -218,6 +218,15 @@ export function calculateTargetFormula({
       custoBaseSemArredondar: unroundedSummary.baseCost,
       entraram: rounding.addedIds,
       sairam: rounding.removedIds,
+      ...(rounding.remainder
+        ? {
+            sobra: {
+              kg: rounding.remainder.kg,
+              produtoId: rounding.remainder.materialId,
+              totalFixos: rounding.remainder.fixedTotal,
+            },
+          }
+        : {}),
     };
     if (rounding.feasible) {
       return {

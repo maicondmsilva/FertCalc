@@ -313,6 +313,7 @@ export default function BetaFormulaCard({
     const all = [...(calculation.macros || []), ...(calculation.micros || [])];
     const name = (id: string) => all.find((material) => material.id === id)?.name ?? id;
     return {
+      sobra: rounding?.sobra ? name(rounding.sobra.produtoId) : '',
       entraram: (rounding?.entraram ?? []).map(name),
       sairam: (rounding?.sairam ?? []).map((id) => ({
         id,
@@ -1200,6 +1201,13 @@ export default function BetaFormulaCard({
                   de mínimo e máximo. Mantida a batida com decimais.
                 </>
               )}{' '}
+              {rounding.status !== 'nao_fecha' && rounding.sobra && (
+                <>
+                  Os produtos fixos somam {formatKg(rounding.sobra.totalFixos)}; a sobra de{' '}
+                  <strong>{formatKg(rounding.sobra.kg)}</strong> foi para{' '}
+                  <strong>{roundingNames.sobra}</strong>.{' '}
+                </>
+              )}
               {rounding.status !== 'nao_fecha' && (
                 <span className="whitespace-nowrap">
                   Custo base {formatMoney(rounding.custoBaseSemArredondar, currency)} →{' '}
@@ -1294,6 +1302,11 @@ export default function BetaFormulaCard({
                         {row.isManualPrice && !row.isUnpriced && (
                           <span className="ml-2 rounded bg-blue-100 px-1.5 py-0.5 text-xs font-bold text-blue-800">
                             preço manual
+                          </span>
+                        )}
+                        {showRounding && rounding?.sobra?.produtoId === row.id && (
+                          <span className="ml-2 rounded bg-sky-100 px-1.5 py-0.5 text-xs font-bold text-sky-800">
+                            recebeu a sobra
                           </span>
                         )}
                         {showRounding && rounding?.entraram.includes(row.id) && (
