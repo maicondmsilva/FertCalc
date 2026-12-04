@@ -351,11 +351,14 @@ export function VisaoGeral({
 }) {
   // Uma lista só, separada por etapa, com busca e paginação.
   // O Painel abre a lista já na etapa clicada (?etapa=...).
+  // O chat abre a lista buscando a carga citada (?busca=...), em todas as etapas.
+  const buscaDaUrl = new URLSearchParams(globalThis.location?.search ?? '').get('busca') ?? '';
   const [etapa, setEtapa] = useState<EtapaCarregamento>(() => {
     const pedida = new URLSearchParams(globalThis.location?.search ?? '').get('etapa');
-    return ETAPAS.some((item) => item.id === pedida) ? (pedida as EtapaCarregamento) : 'pendentes';
+    if (ETAPAS.some((item) => item.id === pedida)) return pedida as EtapaCarregamento;
+    return buscaDaUrl ? ('todos' as EtapaCarregamento) : 'pendentes';
   });
-  const [busca, setBusca] = useState('');
+  const [busca, setBusca] = useState(buscaDaUrl);
   // Região: filtro e nome na busca (o acesso continua por filial).
   const { all: regioes } = useMyRegions(currentUser);
   const [regiao, setRegiao] = useState('');

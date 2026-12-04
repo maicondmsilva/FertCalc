@@ -50,6 +50,10 @@ import {
   deleteChatMessage,
   editChatMessage,
   getChatMessageReceipts,
+  getChatPinnedMessage,
+  notifyChatMentions,
+  pinChatMessage,
+  type ChatPinnedMessage,
   getChatProfile,
   getOrCreateDirectChat,
   listChatContacts,
@@ -81,10 +85,17 @@ import {
 } from '../../services/chatService';
 import { useToast } from '../Toast';
 import ChatEmojiPicker from './ChatEmojiPicker';
+import ChatRecordCard from './ChatRecordCard';
+import { navigateInsideApp } from '../notifications/NotificationCard';
 import {
   CHAT_STICKERS,
   buildTimeline,
   filterConversations,
+  filterMentionCandidates,
+  extractRecordRefs,
+  mentionQueryAt,
+  mentionedUserIds,
+  splitRichText,
   listTimeLabel,
   loadDraft,
   previewText,
@@ -344,6 +355,11 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
   const [emojiTab, setEmojiTab] = useState<'emojis' | 'figurinhas'>('emojis');
   const [showAllEmojis, setShowAllEmojis] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const [pinned, setPinned] = useState<ChatPinnedMessage | null>(null);
+  const [mention, setMention] = useState<{ query: string; start: number; index: number } | null>(
+    null
+  );
+  const [globalResults, setGlobalResults] = useState<ChatMessageSearchResult[]>([]);
   const [memberNames, setMemberNames] = useState<Record<string, string>>({});
   const [notificationPermission, setNotificationPermission] = useState<string>(() =>
     typeof window !== 'undefined' && 'Notification' in window
@@ -573,34 +589,32 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
     );
   }, [currentUser.id, currentUser.organizationId]);
 
+  // "Digitando" por conversa: só quem participa dela recebe.
+  const selectedConversationId = selected?.conversationId;
   useEffect(() => {
-    if (!currentUser.organizationId) return;
-    const controller = subscribeToChatTyping(
-      currentUser.organizationId,
-      currentUser.id,
-      (event) => {
-        if (event.conversationId !== selectedRef.current?.conversationId) return;
-        const existingTimer = remoteTypingTimersRef.current.get(event.userId);
-        if (existingTimer) window.clearTimeout(existingTimer);
-        setTypingUserIds((current) => {
-          const next = new Set(current);
-          if (event.isTyping) next.add(event.userId);
-          else next.delete(event.userId);
-          return next;
-        });
-        if (event.isTyping) {
-          const timer = window.setTimeout(() => {
-            setTypingUserIds((current) => {
-              const next = new Set(current);
-              next.delete(event.userId);
-              return next;
-            });
-            remoteTypingTimersRef.current.delete(event.userId);
-          }, 3000);
-          remoteTypingTimersRef.current.set(event.userId, timer);
-        }
+    if (!selectedConversationId) return;
+    const controller = subscribeToChatTyping(selectedConversationId, currentUser.id, (event) => {
+      if (event.conversationId !== selectedRef.current?.conversationId) return;
+      const existingTimer = remoteTypingTimersRef.current.get(event.userId);
+      if (existingTimer) window.clearTimeout(existingTimer);
+      setTypingUserIds((current) => {
+        const next = new Set(current);
+        if (event.isTyping) next.add(event.userId);
+        else next.delete(event.userId);
+        return next;
+      });
+      if (event.isTyping) {
+        const timer = window.setTimeout(() => {
+          setTypingUserIds((current) => {
+            const next = new Set(current);
+            next.delete(event.userId);
+            return next;
+          });
+          remoteTypingTimersRef.current.delete(event.userId);
+        }, 3000);
+        remoteTypingTimersRef.current.set(event.userId, timer);
       }
-    );
+    });
     typingControllerRef.current = controller;
     return () => {
       controller.unsubscribe();
@@ -608,7 +622,7 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
       remoteTypingTimersRef.current.forEach((timer) => window.clearTimeout(timer));
       remoteTypingTimersRef.current.clear();
     };
-  }, [currentUser.id, currentUser.organizationId]);
+  }, [currentUser.id, selectedConversationId]);
 
   useEffect(() => {
     if (!showMessageSearch || !selected || messageSearch.trim().length < 2) {
@@ -638,6 +652,25 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
       window.clearTimeout(timeout);
     };
   }, [messageSearch, selected, showError, showMessageSearch]);
+
+  // Busca em todas as conversas (lista lateral), a partir de 2 letras.
+  useEffect(() => {
+    const term = listSearch.trim();
+    if (term.length < 2 || showArchived) {
+      setGlobalResults([]);
+      return;
+    }
+    let active = true;
+    const timeout = window.setTimeout(() => {
+      void searchChatMessages(term, undefined, 20)
+        .then((results) => active && setGlobalResults(results))
+        .catch((error) => console.error('[Chat] Falha na busca geral:', error));
+    }, 300);
+    return () => {
+      active = false;
+      window.clearTimeout(timeout);
+    };
+  }, [listSearch, showArchived]);
 
   useEffect(() => {
     void listChatContactStatuses()
@@ -676,6 +709,15 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
       );
     } catch (error) {
       console.error('[Chat] Falha ao atualizar reações:', error);
+    }
+  }, []);
+
+  const refreshPinned = useCallback(async (conversationId: string) => {
+    try {
+      const result = await getChatPinnedMessage(conversationId);
+      if (selectedRef.current?.conversationId === conversationId) setPinned(result);
+    } catch (error) {
+      console.error('[Chat] Falha ao carregar a mensagem fixada:', error);
     }
   }, []);
 
@@ -780,6 +822,8 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
     const recover = () => {
       void refreshConversations();
       void reconcileSelectedConversation();
+      const conversationId = selectedRef.current?.conversationId;
+      if (conversationId) void refreshPinned(conversationId);
     };
     const recoverWhenVisible = () => {
       if (document.visibilityState === 'visible') recover();
@@ -793,7 +837,7 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
       window.removeEventListener('focus', recover);
       document.removeEventListener('visibilitychange', recoverWhenVisible);
     };
-  }, [reconcileSelectedConversation, refreshConversations]);
+  }, [reconcileSelectedConversation, refreshConversations, refreshPinned]);
 
   useEffect(() => {
     if (!isOpen || !showContacts) return;
@@ -886,7 +930,35 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
     composer.style.overflowY = composer.scrollHeight > 144 ? 'auto' : 'hidden';
   }, [draft]);
 
-  const openConversation = async (conversation: ChatConversation) => {
+  const handlePinMessage = async (messageId: string | null) => {
+    const conversationId = selectedRef.current?.conversationId;
+    if (!conversationId) return;
+    try {
+      await pinChatMessage(conversationId, messageId);
+      await refreshPinned(conversationId);
+    } catch {
+      showError(
+        messageId ? 'Não foi possível fixar a mensagem.' : 'Não foi possível desafixar a mensagem.'
+      );
+    }
+  };
+
+  const openConversation = async (target: ChatConversation) => {
+    let conversation = target;
+    // Arquivada: o banco só libera as mensagens de conversa ativa, então restaura ao abrir.
+    if (conversation.archivedAt) {
+      try {
+        await updateChatPreferences(conversation.conversationId, {
+          archived: false,
+          mutedUntil: conversation.mutedUntil,
+        });
+        conversation = { ...conversation, archivedAt: null };
+        setShowArchived(false);
+      } catch {
+        showError('Não foi possível abrir esta conversa arquivada.');
+        return;
+      }
+    }
     const previous = selectedRef.current;
     if (previous) saveDraft(currentUser.id, previous.conversationId, draft);
     setDraft(loadDraft(currentUser.id, conversation.conversationId));
@@ -907,6 +979,9 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
     setSelected(conversation);
     selectedRef.current = conversation;
     setMessages([]);
+    setPinned(null);
+    setMention(null);
+    void refreshPinned(conversation.conversationId);
     setReplyingTo(null);
     setTypingUserIds(new Set());
     setShowMessageSearch(false);
@@ -1120,6 +1195,12 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
       setMessages((current) =>
         current.some((item) => item.id === saved.id) ? current : [...current, saved]
       );
+      const mentioned = mentionedUserIds(body, memberNames, currentUser.id);
+      if (mentioned.length > 0) {
+        void notifyChatMentions(saved.id, mentioned).catch((error) =>
+          console.error('[Chat] Falha ao avisar as menções:', error)
+        );
+      }
       setPendingFiles([]);
       setReplyingTo(null);
       await refreshAttachments(selected.conversationId);
@@ -1158,14 +1239,15 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
   };
 
   const revealSearchResult = async (result: ChatMessageSearchResult) => {
-    if (!selected || result.conversationId !== selected.conversationId) return;
+    const current = selectedRef.current;
+    if (!current || result.conversationId !== current.conversationId) return;
     try {
       let combined = messagesRef.current;
       let attempts = 0;
       while (!combined.some((message) => message.id === result.id) && attempts < 10) {
         const oldest = combined[0];
         const page = await listChatMessages(
-          selected.conversationId,
+          current.conversationId,
           oldest ? { createdAt: oldest.createdAt, id: oldest.id } : undefined,
           50
         );
@@ -1360,9 +1442,9 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
     </span>
   );
 
-  const renderBody = (body: string) =>
-    splitLinks(body).map((part, index) =>
-      'url' in part ? (
+  const renderBody = (body: string, mine: boolean) =>
+    splitRichText(body, memberNames).map((part, index) =>
+      part.type === 'link' ? (
         <a
           key={index}
           href={part.url}
@@ -1372,10 +1454,46 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
         >
           {part.text}
         </a>
+      ) : part.type === 'mention' ? (
+        <span
+          key={index}
+          className={`rounded px-1 font-bold ${
+            part.userId === currentUser.id
+              ? 'bg-amber-200 text-amber-950'
+              : mine
+                ? 'bg-white/25'
+                : 'bg-sky-100 text-sky-800'
+          }`}
+        >
+          {part.text}
+        </span>
+      ) : part.type === 'record' ? (
+        <strong key={index} className="underline underline-offset-2">
+          {part.text}
+        </strong>
       ) : (
         <React.Fragment key={index}>{part.text}</React.Fragment>
       )
     );
+
+  const mentionCandidates = mention
+    ? filterMentionCandidates(memberNames, mention.query, currentUser.id)
+    : [];
+
+  const insertMention = (name: string) => {
+    const composer = composerRef.current;
+    if (!mention || !selected) return;
+    const caret = composer?.selectionStart ?? draft.length;
+    const next = `${draft.slice(0, mention.start)}@${name} ${draft.slice(caret)}`.slice(0, 4000);
+    setDraft(next);
+    saveDraft(currentUser.id, selected.conversationId, next);
+    setMention(null);
+    const position = mention.start + name.length + 2;
+    window.requestAnimationFrame(() => {
+      composerRef.current?.focus();
+      composerRef.current?.setSelectionRange(position, position);
+    });
+  };
 
   return (
     <div className="chat-trigger relative">
@@ -1611,7 +1729,7 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
                       onChange={(event) => setListSearch(event.target.value)}
                       aria-label="Buscar conversas"
                       className="min-w-0 flex-1 border-0 bg-transparent text-sm outline-none"
-                      placeholder="Buscar conversas"
+                      placeholder="Buscar conversas e mensagens"
                     />
                   </label>
                   {!showArchived && (
@@ -1724,6 +1842,40 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
                         </div>
                       );
                     })
+                  )}
+                  {globalResults.length > 0 && (
+                    <div className="mt-3 border-t border-stone-200 pt-2">
+                      <p className="px-2 pb-1 text-[11px] font-bold uppercase text-stone-400">
+                        Mensagens
+                      </p>
+                      {globalResults.map((result) => {
+                        const conversation = conversations.find(
+                          (item) => item.conversationId === result.conversationId
+                        );
+                        if (!conversation) return null;
+                        return (
+                          <button
+                            key={result.id}
+                            type="button"
+                            onClick={async () => {
+                              await openConversation(conversation);
+                              await revealSearchResult(result);
+                            }}
+                            className="w-full rounded-2xl px-3 py-2 text-left hover:bg-white"
+                          >
+                            <span className="flex items-center justify-between gap-2 text-sm">
+                              <b className="truncate">{conversation.contactName}</b>
+                              <span className="shrink-0 text-[11px] text-stone-400">
+                                {listTimeLabel(result.createdAt)}
+                              </span>
+                            </span>
+                            <span className="block truncate text-xs text-stone-600">
+                              {previewText(result.body)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   )}
                 </div>
                 <button
@@ -1897,6 +2049,36 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
                     <X className="h-5 w-5" />
                   </button>
                 </header>
+                {pinned && (
+                  <div className="flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900">
+                    <Pin className="h-3.5 w-3.5 shrink-0" />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void revealSearchResult({
+                          id: pinned.messageId,
+                          conversationId: selected.conversationId,
+                          senderId: pinned.senderId,
+                          body: pinned.body,
+                          createdAt: pinned.pinnedAt ?? '',
+                        })
+                      }
+                      className="min-w-0 flex-1 truncate text-left"
+                      title="Ir até a mensagem"
+                    >
+                      <b>Fixada{pinned.pinnedByName ? ` por ${pinned.pinnedByName}` : ''}:</b>{' '}
+                      {previewText(pinned.body)}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handlePinMessage(null)}
+                      className="rounded p-1 text-amber-700 hover:bg-amber-100"
+                      aria-label="Desafixar mensagem"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
                 {showMessageSearch && (
                   <div className="relative border-b border-stone-200 bg-white p-3">
                     <label className="flex items-center gap-2 rounded-xl border border-stone-300 px-3 py-2">
@@ -2104,8 +2286,20 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
                                           >
                                             {deleted
                                               ? 'Mensagem excluída'
-                                              : renderBody(message.body)}
+                                              : renderBody(message.body, mine)}
                                           </p>
+                                          {!deleted &&
+                                            extractRecordRefs(message.body).map((recordRef) => (
+                                              <ChatRecordCard
+                                                key={recordRef.token}
+                                                recordRef={recordRef}
+                                                mine={mine}
+                                                onOpen={(rota) => {
+                                                  closeChat();
+                                                  navigateInsideApp(rota);
+                                                }}
+                                              />
+                                            ))}
                                         </>
                                       )}
                                       {!deleted && (attachments[message.id]?.length ?? 0) > 0 && (
@@ -2156,6 +2350,22 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
                                   )}
                                   {!deleted && editingMessageId !== message.id && (
                                     <div className="pointer-events-none absolute -top-3 right-2 z-10 flex gap-1 rounded-lg border border-stone-200 bg-white p-1 text-stone-600 opacity-0 shadow-md transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          void handlePinMessage(
+                                            pinned?.messageId === message.id ? null : message.id
+                                          )
+                                        }
+                                        className="rounded p-1 hover:bg-stone-100"
+                                        aria-label={
+                                          pinned?.messageId === message.id
+                                            ? 'Desafixar mensagem'
+                                            : 'Fixar mensagem no topo'
+                                        }
+                                      >
+                                        <Pin className="h-3.5 w-3.5" />
+                                      </button>
                                       <button
                                         type="button"
                                         onClick={() => {
@@ -2454,6 +2664,35 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
                           )}
                         </div>
                       )}
+                      {mention && mentionCandidates.length > 0 && (
+                        <div
+                          role="listbox"
+                          aria-label="Mencionar participante"
+                          className="mb-2 w-64 rounded-2xl bg-white p-1.5 shadow-xl ring-1 ring-stone-200"
+                        >
+                          <p className="px-2 py-1 text-[11px] font-bold uppercase text-stone-400">
+                            Mencionar
+                          </p>
+                          {mentionCandidates.map((candidate, index) => (
+                            <button
+                              key={candidate.id}
+                              type="button"
+                              role="option"
+                              aria-selected={index === mention.index}
+                              onMouseDown={(event) => {
+                                event.preventDefault();
+                                insertMention(candidate.name);
+                              }}
+                              className={`flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-left text-sm ${index === mention.index ? 'bg-emerald-50' : 'hover:bg-stone-50'}`}
+                            >
+                              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-100 text-xs font-bold text-emerald-800">
+                                {candidate.name.slice(0, 1).toUpperCase()}
+                              </span>
+                              <b className="truncate">{candidate.name}</b>
+                            </button>
+                          ))}
+                        </div>
+                      )}
                       {replyingTo && (
                         <div className="mb-2 flex items-start gap-2 rounded-xl border-l-4 border-emerald-500 bg-stone-100 px-3 py-2 text-xs text-stone-600">
                           <Reply className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
@@ -2505,8 +2744,39 @@ export default function ChatWidget({ currentUser }: ChatWidgetProps) {
                           ref={composerRef}
                           aria-label="Mensagem do chat"
                           value={draft}
-                          onChange={(event) => handleDraftChange(event.target.value)}
+                          onChange={(event) => {
+                            handleDraftChange(event.target.value);
+                            const found = mentionQueryAt(
+                              event.target.value,
+                              event.target.selectionStart ?? event.target.value.length
+                            );
+                            setMention(found ? { ...found, index: 0 } : null);
+                          }}
                           onKeyDown={(event) => {
+                            if (mention && mentionCandidates.length > 0) {
+                              if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                                event.preventDefault();
+                                const step = event.key === 'ArrowDown' ? 1 : -1;
+                                setMention({
+                                  ...mention,
+                                  index:
+                                    (mention.index + step + mentionCandidates.length) %
+                                    mentionCandidates.length,
+                                });
+                                return;
+                              }
+                              if (event.key === 'Enter' || event.key === 'Tab') {
+                                event.preventDefault();
+                                insertMention(mentionCandidates[mention.index].name);
+                                return;
+                              }
+                              if (event.key === 'Escape') {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                setMention(null);
+                                return;
+                              }
+                            }
                             if (event.key === 'Enter' && !event.shiftKey) {
                               event.preventDefault();
                               void handleSend();
