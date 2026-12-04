@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatConversation, ChatMessage } from '../../types/chat.types';
 import {
+  forwardBody,
+  parseForwarded,
   extractRecordRefs,
   filterMentionCandidates,
   mentionQueryAt,
@@ -141,5 +143,14 @@ describe('chatFormat', () => {
     expect(mentionQueryAt('email@ma', 8)).toBeNull();
     const membros = { me: 'Eu', u2: 'Márcia Lima', u3: 'João Mattos' };
     expect(filterMentionCandidates(membros, 'ma', 'me').map((c) => c.id)).toEqual(['u2', 'u3']);
+  });
+
+  it('marca a mensagem encaminhada e mantém o autor original ao reencaminhar', () => {
+    const body = forwardBody('Ana Souza', 'Carreta chega 7h');
+    expect(parseForwarded(body)).toEqual({ from: 'Ana Souza', body: 'Carreta chega 7h' });
+    expect(parseForwarded(forwardBody('Carlos', body)).from).toBe('Ana Souza');
+    expect(previewText(body)).toBe('↪ Carreta chega 7h');
+    expect(previewText(forwardBody('Ana', stickerBody('valeu')))).toBe('↪ 🙏 Figurinha');
+    expect(parseForwarded('texto normal')).toEqual({ from: null, body: 'texto normal' });
   });
 });
