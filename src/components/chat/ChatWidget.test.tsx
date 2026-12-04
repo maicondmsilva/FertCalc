@@ -42,6 +42,7 @@ const mocks = vi.hoisted(() => ({
   getChatRecordSummary: vi.fn(),
   forwardChatMessage: vi.fn(),
   showError: vi.fn(),
+  showSuccess: vi.fn(),
 }));
 
 vi.mock('../../services/chatService', () => ({
@@ -85,7 +86,7 @@ vi.mock('../../services/chatService', () => ({
 }));
 
 vi.mock('../Toast', () => ({
-  useToast: () => ({ showError: mocks.showError }),
+  useToast: () => ({ showError: mocks.showError, showSuccess: mocks.showSuccess }),
 }));
 
 import ChatWidget from './ChatWidget';
@@ -607,6 +608,9 @@ describe('ChatWidget resiliente', () => {
           targetConversationIds: ['conversation-2'],
         })
       )
+    );
+    await waitFor(() =>
+      expect(mocks.showSuccess).toHaveBeenCalledWith('Mensagem encaminhada para 1 conversa(s).')
     );
   });
 
