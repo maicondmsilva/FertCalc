@@ -116,14 +116,53 @@ describe('arredondar batida (kg inteiros)', () => {
     expect(rounded.addedIds).toEqual(['nitrato']);
   });
 
-  it('não fecha quando um produto fixo tem quantidade quebrada', () => {
+  it('produto fixo quebrado fica como informado e a sobra vai para o produto mais barato', () => {
     const lista = [
       mat('ureia', 2890, { n: 45 }),
       mat('filler', 150),
       mat('fixo', 500, {}, { minQty: 100.5, maxQty: 100.5 }),
     ];
     const { rounded } = arredondar(entrada(10, 0, 0, lista));
-    expect(rounded.feasible).toBe(false);
-    expect(rounded.status).toBe('nao_fecha');
+    expect(rounded.feasible).toBe(true);
+    const q = (id: string) => rounded.macros.find((m) => m.id === id)!.quantity;
+    expect(q('fixo')).toBe(100.5);
+    expect(Number.isInteger(q('ureia'))).toBe(true);
+    expect(q('filler') % 1).toBeCloseTo(0.5, 6);
+    expect(q('ureia') + q('filler') + q('fixo')).toBeCloseTo(1000, 6);
+    expect(rounded.remainder).toEqual({ kg: 0.5, materialId: 'filler', fixedTotal: 100.5 });
+  });
+
+  it('soma de vários fixos quebrados: sobra única, total 1000 e faixa respeitada', () => {
+    const lista = [
+      ...catalogo,
+      mat('zinco', 6000, { s: 17 }, { minQty: 2.35, maxQty: 2.35 }),
+      mat('boro', 5000, {}, { minQty: 1.5, maxQty: 1.5 }),
+    ];
+    const { rounded } = arredondar(entrada(5, 25, 15, lista));
+    expect(rounded.feasible).toBe(true);
+    expect(rounded.remainder?.kg).toBeCloseTo(0.15, 6);
+    const all = [...rounded.macros, ...rounded.micros];
+    expect(all.reduce((t, m) => t + m.quantity, 0)).toBeCloseTo(1000, 6);
+    const quebrados = all.filter((m) => m.quantity > 0 && !Number.isInteger(m.quantity));
+    expect(quebrados.map((m) => m.id).sort()).toEqual(
+      ['boro', 'zinco', rounded.remainder!.materialId].sort()
+    );
+    expect(isWithinGuaranteeRange(5, rounded.composition.resultingN)).toBe(true);
+  });
+
+  it('a sobra não vai para produto que passaria da faixa', () => {
+    // Sem filler: a sobra precisa ir para um produto que não estoure N, P ou K.
+    const lista = [
+      mat('ureia', 2890, { n: 45 }),
+      mat('sam', 1990, { n: 20.5, s: 23 }),
+      mat('kcl', 2650, { k: 60 }),
+      mat('x', 900, {}, { minQty: 50.7, maxQty: 50.7 }),
+    ];
+    const { rounded } = arredondar(entrada(20, 0, 20, lista));
+    expect(rounded.feasible).toBe(true);
+    const c = rounded.composition;
+    expect(isWithinGuaranteeRange(20, c.resultingN)).toBe(true);
+    expect(isWithinGuaranteeRange(20, c.resultingK)).toBe(true);
+    expect(c.totalWeight).toBeCloseTo(1000, 6);
   });
 });

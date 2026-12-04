@@ -490,6 +490,8 @@ export interface TargetFormula {
     custoBaseSemArredondar: number;
     entraram: string[];
     sairam: string[];
+    /** Sobra quebrada dos produtos fixos (mín = máx) que foi para um único produto. */
+    sobra?: { kg: number; produtoId: string; totalFixos: number };
   };
   guaranteeDivergenceAuthorization?: {
     authorizedByUserId: string;

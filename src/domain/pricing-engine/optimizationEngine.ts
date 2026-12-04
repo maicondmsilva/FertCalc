@@ -253,29 +253,71 @@ export interface BatchRoundingResult extends Omit<FormulaOptimizationResult, 'fe
   addedIds: string[];
   /** Produtos que estavam na fórmula com decimais e saíram. */
   removedIds: string[];
+  /**
+   * Produtos fixos com quantidade quebrada (mínimo = máximo) ficam como foram
+   * informados; a sobra que falta para 1000 kg vai para um único produto.
+   */
+  remainder?: { kg: number; materialId: string; fixedTotal: number };
 }
 
 const USED_EPSILON = 1e-6;
+const BATCH_WEIGHT = 1000;
+
+/** Produto com quantidade fixa: mínimo igual ao máximo (cadastro ou informado na hora). */
+const isFixedQuantity = (material: RawMaterial) =>
+  numeric(material.minQty) > 0 && numeric(material.minQty) === numeric(material.maxQty);
+
+/** Ao somar a sobra, nenhuma garantia pode passar do teto da faixa (o piso só aumenta). */
+function withinUpperRanges(
+  input: FormulaOptimizationInput,
+  composition: ReturnType<typeof calculateMaterialComposition>
+): boolean {
+  const limit = (target: number, tolerance: number) => target + tolerance + 0.005;
+  const { n, p, k } = input.target;
+  if (composition.resultingN > limit(n, NPK_UPPER_TOLERANCE)) return false;
+  if (composition.resultingP > limit(p, NPK_UPPER_TOLERANCE)) return false;
+  if (composition.resultingK > limit(k, NPK_UPPER_TOLERANCE)) return false;
+  const secondary: Array<[number | undefined, number]> = [
+    [input.targetS, composition.resultingS],
+    [input.targetCa, composition.resultingCa],
+    [input.targetMg, composition.resultingMg],
+  ];
+  return secondary.every(
+    ([target, obtained]) =>
+      !(numeric(target) > 0) || obtained <= limit(numeric(target), SECONDARY_UPPER_TOLERANCE)
+  );
+}
 
 function solveInteger(
   input: FormulaOptimizationInput,
   allowedIds: Set<string> | null
-): FormulaOptimizationResult {
+): FormulaOptimizationResult & { remainder?: BatchRoundingResult['remainder'] } {
   const restrict = (materials: RawMaterial[]) =>
     materials.map((material) =>
       allowedIds && !allowedIds.has(material.id) ? { ...material, selected: false } : material
     );
   const restricted = { ...input, macros: restrict(input.macros), micros: restrict(input.micros) };
+  const selected = [...restricted.macros, ...restricted.micros].filter((m) => m.selected);
+  const fixedIds = new Set(selected.filter(isFixedQuantity).map((material) => material.id));
+  const fixedTotal = selected
+    .filter((material) => fixedIds.has(material.id))
+    .reduce((total, material) => total + numeric(material.minQty), 0);
+  // Parte quebrada que os fixos deixam para completar 1000 kg (ex.: fixos 3,85 → sobra 0,15).
+  const free = BATCH_WEIGHT - fixedTotal;
+  const remainderKg = Math.round((free - Math.floor(free)) * 1e6) / 1e6;
+
   const model = buildFormulaOptimizationModel(restricted) as OptimizationModel & {
     options?: Record<string, number>;
   };
   // Mesma regra do cálculo atual (faixas, mínimo, máximo, fixos e incompatibilidades);
-  // a única diferença é que cada quantidade passa a ser um número inteiro de kg.
-  Object.keys(model.variables)
-    .filter((name) => !name.startsWith('use_'))
-    .forEach((name) => {
-      model.ints[name] = 1;
-    });
+  // a diferença é que as quantidades não fixas passam a ser kg inteiros.
+  const integerNames = Object.keys(model.variables).filter(
+    (name) => !name.startsWith('use_') && !fixedIds.has(name)
+  );
+  integerNames.forEach((name) => {
+    model.ints[name] = 1;
+  });
+  if (remainderKg > 0) model.constraints.weight = { equal: BATCH_WEIGHT - remainderKg };
   model.options = { timeout: ROUNDING_TIMEOUT_MS };
   const rawResult = solver.Solve(
     model as unknown as Parameters<typeof solver.Solve>[0]
@@ -285,26 +327,77 @@ function solveInteger(
       (entry): entry is [string, number] => typeof entry[1] === 'number'
     )
   );
-  const isInteger = Object.keys(model.variables)
-    .filter((name) => !name.startsWith('use_'))
-    .every((name) => Math.abs((values[name] || 0) - Math.round(values[name] || 0)) < 1e-6);
-  const feasible = Boolean(rawResult.feasible) && isInteger;
-  const apply = (materials: RawMaterial[]) =>
-    materials.map((material) => ({
-      ...material,
-      quantity:
-        material.selected && feasible && (!allowedIds || allowedIds.has(material.id))
-          ? Math.round(values[material.id] || 0)
-          : 0,
-    }));
-  const macros = apply(input.macros);
-  const micros = apply(input.micros);
+  const isInteger = integerNames.every(
+    (name) => Math.abs((values[name] || 0) - Math.round(values[name] || 0)) < 1e-6
+  );
+  let feasible = Boolean(rawResult.feasible) && isInteger;
+  const quantityOf = (material: RawMaterial) => {
+    if (!material.selected || !feasible || (allowedIds && !allowedIds.has(material.id))) return 0;
+    return fixedIds.has(material.id)
+      ? numeric(material.minQty)
+      : Math.round(values[material.id] || 0);
+  };
+  let macros = input.macros.map((material) => ({ ...material, quantity: quantityOf(material) }));
+  let micros = input.micros.map((material) => ({ ...material, quantity: quantityOf(material) }));
+  let remainder: BatchRoundingResult['remainder'];
+
+  if (feasible && remainderKg > 0) {
+    // A sobra vai para o produto em que fica mais barata, sem passar do máximo nem da faixa.
+    // Primeiro entre os que já estão na batida; senão, um disponível sem mínimo.
+    const candidates = [...macros, ...micros].filter(
+      (material) =>
+        material.selected &&
+        !fixedIds.has(material.id) &&
+        (!allowedIds || allowedIds.has(material.id)) &&
+        material.quantity + remainderKg <= (numeric(material.maxQty) || BATCH_WEIGHT) + 1e-9 &&
+        (material.quantity > 0 || !(numeric(material.minQty) > 0))
+    );
+    const ordered = [
+      ...candidates.filter((material) => material.quantity > 0),
+      ...candidates.filter((material) => material.quantity === 0),
+    ];
+    let best: { id: string; cost: number; inBatch: boolean } | null = null;
+    for (const candidate of ordered) {
+      const add = (list: RawMaterial[]) =>
+        list.map((material) =>
+          material.id === candidate.id
+            ? { ...material, quantity: material.quantity + remainderKg }
+            : material
+        );
+      const composition = calculateMaterialComposition(add(macros), add(micros));
+      if (!withinUpperRanges(input, composition)) continue;
+      const inBatch = candidate.quantity > 0;
+      // Produto que já está na batida tem preferência; entre iguais, o mais barato.
+      if (
+        !best ||
+        (inBatch && !best.inBatch) ||
+        (inBatch === best.inBatch && composition.baseCost < best.cost)
+      ) {
+        best = { id: candidate.id, cost: composition.baseCost, inBatch };
+      }
+    }
+    if (best) {
+      const target = best.id;
+      const add = (list: RawMaterial[]) =>
+        list.map((material) =>
+          material.id === target
+            ? { ...material, quantity: Math.round((material.quantity + remainderKg) * 1e6) / 1e6 }
+            : material
+        );
+      macros = add(macros);
+      micros = add(micros);
+      remainder = { kg: remainderKg, materialId: target, fixedTotal };
+    } else {
+      feasible = false;
+    }
+  }
   return {
     feasible,
     values,
     macros,
     micros,
     composition: calculateMaterialComposition(macros, micros),
+    remainder,
   };
 }
 
@@ -313,6 +406,8 @@ function solveInteger(
  * 1) tenta só com os produtos que já entraram; 2) se não fechar, libera os
  * demais produtos disponíveis (de 0 até o máximo de cada um, ou do mínimo
  * cadastrado até o máximo). Sempre a combinação mais barata que fecha.
+ * Produtos fixos com quantidade quebrada ficam como informados, e a sobra
+ * que falta para 1000 kg vai para o produto em que fica mais barata.
  */
 export function roundFormulaBatch(
   input: FormulaOptimizationInput,
@@ -341,7 +436,8 @@ export function roundFormulaBatch(
     return {
       ...sameProducts,
       ...diff,
-      status: diff.removedIds.length ? 'trocou_produtos' : 'mesmos_produtos',
+      status:
+        diff.removedIds.length || diff.addedIds.length ? 'trocou_produtos' : 'mesmos_produtos',
     };
   }
 
@@ -349,5 +445,12 @@ export function roundFormulaBatch(
   if (anyProducts.feasible) {
     return { ...anyProducts, ...compare(anyProducts), status: 'trocou_produtos' };
   }
-  return { ...anyProducts, feasible: false, addedIds: [], removedIds: [], status: 'nao_fecha' };
+  return {
+    ...anyProducts,
+    feasible: false,
+    addedIds: [],
+    removedIds: [],
+    remainder: undefined,
+    status: 'nao_fecha',
+  };
 }
