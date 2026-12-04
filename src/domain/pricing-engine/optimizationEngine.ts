@@ -240,3 +240,114 @@ export function optimizeFormula(input: FormulaOptimizationInput): FormulaOptimiz
     composition: calculateMaterialComposition(macros, micros),
   };
 }
+
+/** Tempo máximo de cada tentativa de arredondamento (ms), para não travar a tela. */
+export const ROUNDING_TIMEOUT_MS = 3000;
+
+export type BatchRoundingStatus = 'mesmos_produtos' | 'trocou_produtos' | 'nao_fecha';
+
+export interface BatchRoundingResult extends Omit<FormulaOptimizationResult, 'feasible'> {
+  feasible: boolean;
+  status: BatchRoundingStatus;
+  /** Produtos que não estavam na fórmula com decimais e entraram. */
+  addedIds: string[];
+  /** Produtos que estavam na fórmula com decimais e saíram. */
+  removedIds: string[];
+}
+
+const USED_EPSILON = 1e-6;
+
+function solveInteger(
+  input: FormulaOptimizationInput,
+  allowedIds: Set<string> | null
+): FormulaOptimizationResult {
+  const restrict = (materials: RawMaterial[]) =>
+    materials.map((material) =>
+      allowedIds && !allowedIds.has(material.id) ? { ...material, selected: false } : material
+    );
+  const restricted = { ...input, macros: restrict(input.macros), micros: restrict(input.micros) };
+  const model = buildFormulaOptimizationModel(restricted) as OptimizationModel & {
+    options?: Record<string, number>;
+  };
+  // Mesma regra do cálculo atual (faixas, mínimo, máximo, fixos e incompatibilidades);
+  // a única diferença é que cada quantidade passa a ser um número inteiro de kg.
+  Object.keys(model.variables)
+    .filter((name) => !name.startsWith('use_'))
+    .forEach((name) => {
+      model.ints[name] = 1;
+    });
+  model.options = { timeout: ROUNDING_TIMEOUT_MS };
+  const rawResult = solver.Solve(
+    model as unknown as Parameters<typeof solver.Solve>[0]
+  ) as unknown as Record<string, number | boolean>;
+  const values = Object.fromEntries(
+    Object.entries(rawResult).filter(
+      (entry): entry is [string, number] => typeof entry[1] === 'number'
+    )
+  );
+  const isInteger = Object.keys(model.variables)
+    .filter((name) => !name.startsWith('use_'))
+    .every((name) => Math.abs((values[name] || 0) - Math.round(values[name] || 0)) < 1e-6);
+  const feasible = Boolean(rawResult.feasible) && isInteger;
+  const apply = (materials: RawMaterial[]) =>
+    materials.map((material) => ({
+      ...material,
+      quantity:
+        material.selected && feasible && (!allowedIds || allowedIds.has(material.id))
+          ? Math.round(values[material.id] || 0)
+          : 0,
+    }));
+  const macros = apply(input.macros);
+  const micros = apply(input.micros);
+  return {
+    feasible,
+    values,
+    macros,
+    micros,
+    composition: calculateMaterialComposition(macros, micros),
+  };
+}
+
+/**
+ * Batida em kg inteiros, a partir da fórmula com decimais (`unrounded`):
+ * 1) tenta só com os produtos que já entraram; 2) se não fechar, libera os
+ * demais produtos disponíveis (de 0 até o máximo de cada um, ou do mínimo
+ * cadastrado até o máximo). Sempre a combinação mais barata que fecha.
+ */
+export function roundFormulaBatch(
+  input: FormulaOptimizationInput,
+  unrounded: Pick<FormulaOptimizationResult, 'macros' | 'micros'>
+): BatchRoundingResult {
+  const usedIds = new Set(
+    [...unrounded.macros, ...unrounded.micros]
+      .filter((material) => material.selected && Number(material.quantity) > USED_EPSILON)
+      .map((material) => material.id)
+  );
+  const compare = (result: FormulaOptimizationResult) => {
+    const roundedIds = new Set(
+      [...result.macros, ...result.micros]
+        .filter((material) => Number(material.quantity) > 0)
+        .map((material) => material.id)
+    );
+    return {
+      addedIds: [...roundedIds].filter((id) => !usedIds.has(id)),
+      removedIds: [...usedIds].filter((id) => !roundedIds.has(id)),
+    };
+  };
+
+  const sameProducts = solveInteger(input, usedIds);
+  if (sameProducts.feasible) {
+    const diff = compare(sameProducts);
+    return {
+      ...sameProducts,
+      ...diff,
+      status: diff.removedIds.length ? 'trocou_produtos' : 'mesmos_produtos',
+    };
+  }
+
+  const anyProducts = solveInteger(input, null);
+  if (anyProducts.feasible) {
+    return { ...anyProducts, ...compare(anyProducts), status: 'trocou_produtos' };
+  }
+  return { ...anyProducts, feasible: false, addedIds: [], removedIds: [], status: 'nao_fecha' };
+}

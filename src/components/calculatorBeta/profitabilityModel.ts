@@ -10,6 +10,12 @@ export function canCheckProfitability(user: Pick<User, 'role' | 'permissions'>):
   );
 }
 
+/** Botão "Arredondar batida": master e admin, ou a permissão "Arredondar batida". */
+export function canRoundBatch(user: Pick<User, 'role' | 'permissions'>): boolean {
+  if (user.role === 'master' || user.role === 'admin') return true;
+  return Boolean((user.permissions as Record<string, unknown> | undefined)?.calculator_roundBatch);
+}
+
 /** Campos do formulário, como texto (aceitam vírgula). */
 export interface ProfitabilityForm {
   unitaryPrice: string;

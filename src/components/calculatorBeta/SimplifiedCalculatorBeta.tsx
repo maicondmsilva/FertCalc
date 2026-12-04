@@ -31,7 +31,7 @@ import BetaProfitabilityModal from './BetaProfitabilityModal';
 import BetaClientPicker from './BetaClientPicker';
 import PricingRegionField, { pricingRegionProblem } from '../regions/PricingRegionField';
 import { defaultRegionId, useMyRegions } from '../../hooks/useMyRegions';
-import { canCheckProfitability } from './profitabilityModel';
+import { canCheckProfitability, canRoundBatch } from './profitabilityModel';
 import { useToast } from '../Toast';
 import { ProductPickerModal } from '../calculator/ProductPickerModal';
 import { FertigranPComparisonModal } from '../FertigranPComparisonModal';
@@ -193,6 +193,7 @@ export default function SimplifiedCalculatorBeta({
   // agente, cliente e o botão salvar — nada do que foi feito na tela se perde.
   const [pricingMode, setPricingMode] = useState(Boolean(initialProposal));
   const canProfitability = canCheckProfitability(currentUser);
+  const canRoundBatchPermission = canRoundBatch(currentUser);
   const [profitabilityCalcId, setProfitabilityCalcId] = useState<string | null>(null);
   const profitabilityIndex = calculations.findIndex((item) => item.id === profitabilityCalcId);
 
@@ -337,6 +338,7 @@ export default function SimplifiedCalculatorBeta({
         summary: undefined,
         approximation: undefined,
         notClosed: undefined,
+        arredondamento: undefined,
         profitabilityAnalysis: undefined,
         macros: calculation.macros.map((material) => ({ ...material, quantity: 0 })),
         micros: calculation.micros.map((material) => ({ ...material, quantity: 0 })),
@@ -808,6 +810,7 @@ export default function SimplifiedCalculatorBeta({
             onOpenProfitability={
               canProfitability ? () => setProfitabilityCalcId(calculation.id) : undefined
             }
+            canRoundBatch={canRoundBatchPermission}
           />
         ))}
         {calculations.length === 0 && (

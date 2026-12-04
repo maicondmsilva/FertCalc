@@ -45,6 +45,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       { id: 'calculator_generatePDF', label: 'Gerar PDF' },
       { id: 'calculator_fertigranP', label: 'Comparador de fórmulas' },
       { id: 'calculator_profitabilityCheck', label: 'Análise de rentabilidade' },
+      { id: 'calculator_roundBatch', label: 'Arredondar batida (kg inteiros)' },
       { id: 'calculator_extraProducts', label: 'Ver produtos fora da lista de preço' },
       { id: 'calculator_overrideGuaranteeDivergence', label: 'Autorizar garantia divergente' },
       { id: 'history_changeStatus', label: 'Alterar status' },

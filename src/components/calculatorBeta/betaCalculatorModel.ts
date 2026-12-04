@@ -7,7 +7,16 @@ import type {
 } from '../../types';
 import { parseFormulaTarget } from '../../domain/pricing-engine';
 import { listHasCurrency } from '../../utils/priceListCurrency';
-import { getMagnesiumTarget, isMagnesiumGuarantee } from '../../utils/micronutrients';
+import { formatGuarantee } from '../../utils/formatters';
+import {
+  formatMicronutrientLabel,
+  getMagnesiumTarget,
+  getMaterialMagnesiumPercentage,
+  getMaterialSecondaryNutrientPercentage,
+  isMagnesiumGuarantee,
+  isSecondaryNutrientGuarantee,
+  normalizeMicronutrientKey,
+} from '../../utils/micronutrients';
 
 export interface CompositionRow {
   id: string;
@@ -23,6 +32,8 @@ export interface CompositionRow {
   isUnpriced: boolean;
   /** Matéria-prima informada pelo usuário (fora do cadastro). */
   isCustom: boolean;
+  /** Pontos de garantia que o produto leva à fórmula, só dos nutrientes que ele tem. */
+  guarantees: GuaranteeContribution[];
 }
 
 export interface CompositionTable {
@@ -30,6 +41,56 @@ export interface CompositionTable {
   totalQuantity: number;
   totalValue: number;
 }
+
+export interface GuaranteeContribution {
+  /** Sigla (N, P, K, Ca, S, Mg, Zn, B...). */
+  label: string;
+  /** Pontos na fórmula: kg do produto × garantia (%) ÷ 1000. */
+  value: number;
+}
+
+/** Garantias (%) do produto, por sigla, sem os nutrientes que ele não tem. */
+export function materialGuaranteePercentages(material: RawMaterial): GuaranteeContribution[] {
+  const list: GuaranteeContribution[] = [
+    { label: 'N', value: numeric(material.n) },
+    { label: 'P', value: numeric(material.p) },
+    { label: 'K', value: numeric(material.k) },
+    { label: 'Ca', value: getMaterialSecondaryNutrientPercentage(material, 'ca') },
+    { label: 'Mg', value: getMaterialMagnesiumPercentage(material) },
+    { label: 'S', value: getMaterialSecondaryNutrientPercentage(material, 's') },
+  ];
+  const micros = new Map<string, GuaranteeContribution>();
+  (material.microGuarantees || []).forEach((guarantee) => {
+    if (isSecondaryNutrientGuarantee(guarantee.name) || isMagnesiumGuarantee(guarantee.name))
+      return;
+    const key = normalizeMicronutrientKey(guarantee.name);
+    const current = micros.get(key);
+    micros.set(key, {
+      // Sempre a sigla (Zinco → Zn); nome desconhecido fica como foi cadastrado.
+      label:
+        current?.label ??
+        (/^[A-Z]{1,3}$/.test(key)
+          ? formatMicronutrientLabel(key)
+          : formatMicronutrientLabel(guarantee.name)),
+      value: (current?.value ?? 0) + numeric(guarantee.value),
+    });
+  });
+  return [...list, ...micros.values()].filter((item) => item.value > 0);
+}
+
+/** Pontos de garantia que a quantidade do produto leva à fórmula. */
+export const guaranteeContributions = (
+  material: RawMaterial,
+  quantity: number
+): GuaranteeContribution[] =>
+  materialGuaranteePercentages(material).map((item) => ({
+    label: item.label,
+    value: (quantity * item.value) / 1000,
+  }));
+
+/** "K 15,00" — mesma regra das garantias obtidas (corta, não arredonda); três casas só se daria 0,00. */
+export const formatGuaranteePoints = (value: number) =>
+  formatGuarantee(value, value > 0 && value < 0.01 ? 3 : 2);
 
 const numeric = (value: unknown): number => Number(value) || 0;
 
@@ -61,6 +122,7 @@ export function buildCompositionTable(
         isOutsidePriceList: Boolean(material.isOutsidePriceList),
         isUnpriced: !(price > 0),
         isCustom: Boolean(material.isCustomMaterial),
+        guarantees: guaranteeContributions(material, quantity),
       };
     })
     .sort((left, right) => right.value - left.value || right.quantity - left.quantity);

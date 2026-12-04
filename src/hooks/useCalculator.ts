@@ -1030,6 +1030,7 @@ export function useCalculator({
             [field]: value,
             approximation: undefined,
             notClosed: undefined,
+            arredondamento: undefined,
           };
 
           // Troca de filtro: aplica a categoria à lista DESTA fórmula, mantendo
@@ -1103,6 +1104,7 @@ export function useCalculator({
           },
           approximation: undefined,
           notClosed: undefined,
+          arredondamento: undefined,
         };
       })
     );
