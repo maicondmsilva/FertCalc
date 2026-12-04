@@ -263,3 +263,127 @@ export function saveDraft(userId: string, conversationId: string, text: string):
     // Sem armazenamento (aba anônima): o rascunho só não fica guardado.
   }
 }
+
+/** Referências a registros do sistema citadas com # na mensagem. */
+export type RecordRef = { kind: 'carregamento' | 'pedido'; numero: string; token: string };
+
+const RECORD_RE = /#(CAR-\d{4}-\d{1,6}|PV-?\d{3,12})\b/gi;
+
+export function extractRecordRefs(body: string, limit = 3): RecordRef[] {
+  const refs: RecordRef[] = [];
+  const seen = new Set<string>();
+  for (const match of body.matchAll(RECORD_RE)) {
+    const raw = match[1].toUpperCase();
+    const ref: RecordRef = raw.startsWith('CAR-')
+      ? { kind: 'carregamento', numero: raw, token: match[0] }
+      : { kind: 'pedido', numero: raw.replace(/^PV-?/, ''), token: match[0] };
+    const key = `${ref.kind}:${ref.numero}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    refs.push(ref);
+    if (refs.length >= limit) break;
+  }
+  return refs;
+}
+
+export type RichPart =
+  | { type: 'text'; text: string }
+  | { type: 'link'; text: string; url: string }
+  | { type: 'mention'; text: string; userId: string }
+  | { type: 'record'; text: string };
+
+const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Texto em pedaços: links, @menções de participantes e #CAR/#PV destacados. */
+export function splitRichText(text: string, members: Record<string, string> = {}): RichPart[] {
+  const names = Object.entries(members)
+    .filter(([, name]) => name?.trim())
+    .sort((a, b) => b[1].length - a[1].length);
+  const patterns = [
+    ...(names.length
+      ? [`@(?:${names.map(([, name]) => escapeRe(name.trim())).join('|')})(?![\\p{L}\\d])`]
+      : []),
+    RECORD_RE.source,
+  ];
+  const tokenRe = new RegExp(patterns.join('|'), 'giu');
+  const parts: RichPart[] = [];
+  splitLinks(text).forEach((part) => {
+    if ('url' in part) {
+      parts.push({ type: 'link', text: part.text, url: part.url });
+      return;
+    }
+    let last = 0;
+    for (const match of part.text.matchAll(tokenRe)) {
+      const start = match.index ?? 0;
+      if (start > last) parts.push({ type: 'text', text: part.text.slice(last, start) });
+      const token = match[0];
+      if (token.startsWith('@')) {
+        const member = names.find(
+          ([, name]) =>
+            name.trim().toLocaleLowerCase('pt-BR') === token.slice(1).toLocaleLowerCase('pt-BR')
+        );
+        parts.push(
+          member
+            ? { type: 'mention', text: token, userId: member[0] }
+            : { type: 'text', text: token }
+        );
+      } else {
+        parts.push({ type: 'record', text: token });
+      }
+      last = start + token.length;
+    }
+    if (last < part.text.length) parts.push({ type: 'text', text: part.text.slice(last) });
+  });
+  return parts;
+}
+
+/** Ids dos participantes mencionados (@Nome) no texto, sem a própria pessoa. */
+export function mentionedUserIds(
+  text: string,
+  members: Record<string, string>,
+  selfId: string
+): string[] {
+  return [
+    ...new Set(
+      splitRichText(text, members)
+        .filter((part): part is Extract<RichPart, { type: 'mention' }> => part.type === 'mention')
+        .map((part) => part.userId)
+        .filter((id) => id !== selfId)
+    ),
+  ];
+}
+
+const semAcento = (text: string) =>
+  text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLocaleLowerCase('pt-BR');
+
+/** "@ma" sendo digitado antes do cursor: devolve o termo e onde começa o "@". */
+export function mentionQueryAt(
+  text: string,
+  caret: number
+): { query: string; start: number } | null {
+  const before = text.slice(0, caret);
+  const match = before.match(/(^|\s)@([\p{L}\d]*(?: [\p{L}\d]*)?)$/u);
+  if (!match) return null;
+  return { query: match[2], start: caret - match[2].length - 1 };
+}
+
+/** Participantes cujo nome começa (em qualquer palavra) pelo termo digitado. */
+export function filterMentionCandidates(
+  members: Record<string, string>,
+  query: string,
+  selfId: string
+): Array<{ id: string; name: string }> {
+  const termo = semAcento(query.trim());
+  return Object.entries(members)
+    .filter(([id, name]) => id !== selfId && name?.trim())
+    .map(([id, name]) => ({ id, name: name.trim() }))
+    .filter(
+      ({ name }) =>
+        !termo ||
+        semAcento(name).startsWith(termo) ||
+        semAcento(name)
+          .split(/\s+/)
+          .some((word) => word.startsWith(termo))
+    )
+    .slice(0, 6);
+}

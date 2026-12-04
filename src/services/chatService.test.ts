@@ -341,9 +341,12 @@ describe('chatService', () => {
     expect(untrack).toHaveBeenCalled();
   });
 
-  it('publica e recebe indicador de digitação no canal privado da empresa', async () => {
+  it('publica e recebe indicador de digitação no canal privado da conversa', async () => {
     const callback = vi.fn();
-    const controller = subscribeToChatTyping('organization-1', 'user-1', callback);
+    const controller = subscribeToChatTyping('conversation-1', 'user-1', callback);
+    expect(channel).toHaveBeenCalledWith('chat-typing:conversation-1', {
+      config: { private: true },
+    });
     const broadcastCallback = on.mock.calls[0][2];
     const subscriptionCallback = subscribe.mock.calls[0][0];
 
@@ -356,6 +359,11 @@ describe('chatService', () => {
       userId: 'user-2',
       isTyping: true,
     });
+
+    broadcastCallback({
+      payload: { conversationId: 'outra-conversa', userId: 'user-3', isTyping: true },
+    });
+    expect(callback).toHaveBeenCalledTimes(1);
 
     await controller.sendTyping('conversation-1', true);
     expect(send).toHaveBeenCalledWith({

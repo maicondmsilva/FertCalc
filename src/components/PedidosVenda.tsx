@@ -74,8 +74,10 @@ export default function PedidosVenda({ currentUser }: PedidosVendaProps) {
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [resumo, setResumo] = useState<ResumoCarteira | null>(null);
-  const [busca, setBusca] = useState('');
-  const [buscaAplicada, setBuscaAplicada] = useState('');
+  // O chat abre esta tela já buscando o pedido citado (?busca=...).
+  const buscaDaUrl = new URLSearchParams(globalThis.location?.search ?? '').get('busca') ?? '';
+  const [busca, setBusca] = useState(buscaDaUrl);
+  const [buscaAplicada, setBuscaAplicada] = useState(buscaDaUrl);
   const [statusFilter, setStatusFilter] = useState('');
   const [filialFilter, setFilialFilter] = useState('');
   const [safraFilter, setSafraFilter] = useState('');

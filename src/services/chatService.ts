@@ -13,6 +13,9 @@ import type {
   ChatTypingEvent,
 } from '../types/chat.types';
 
+import { CARREGAMENTO_STATUS_LABEL } from '../utils/carregamentoReport';
+import { STATUS_LABEL as PEDIDO_STATUS_LABEL } from '../components/pedidosVenda/pedidosVendaModel';
+
 const CHAT_ATTACHMENT_BUCKET = 'chat-attachments';
 const CHAT_ATTACHMENT_TYPES = new Set([
   'image/jpeg',
@@ -460,20 +463,21 @@ export function subscribeToChatPresence(
   };
 }
 
+/** "Digitando" só entre quem participa da conversa (canal por conversa). */
 export function subscribeToChatTyping(
-  organizationId: string,
+  conversationId: string,
   currentUserId: string,
   callback: (event: ChatTypingEvent) => void
 ) {
   let subscribed = false;
-  const channel = supabase.channel(`chat-typing:${organizationId}`, {
+  const channel = supabase.channel(`chat-typing:${conversationId}`, {
     config: { private: true },
   });
   channel
     .on('broadcast', { event: 'typing' }, ({ payload }) => {
       const event = payload as Partial<ChatTypingEvent>;
       if (
-        typeof event.conversationId === 'string' &&
+        event.conversationId === conversationId &&
         typeof event.userId === 'string' &&
         event.userId !== currentUserId &&
         typeof event.isTyping === 'boolean'
@@ -486,8 +490,8 @@ export function subscribeToChatTyping(
     });
 
   return {
-    sendTyping: async (conversationId: string, isTyping: boolean) => {
-      if (!subscribed) return 'not_subscribed';
+    sendTyping: async (targetConversationId: string, isTyping: boolean) => {
+      if (!subscribed || targetConversationId !== conversationId) return 'not_subscribed';
       return channel.send({
         type: 'broadcast',
         event: 'typing',
@@ -496,6 +500,56 @@ export function subscribeToChatTyping(
     },
     unsubscribe: () => void supabase.removeChannel(channel),
   };
+}
+
+export interface ChatPinnedMessage {
+  messageId: string;
+  body: string;
+  senderId: string;
+  senderName: string | null;
+  pinnedByName: string | null;
+  pinnedAt: string | null;
+}
+
+/** Fixa (ou, com null, desafixa) uma mensagem no topo da conversa. */
+export async function pinChatMessage(
+  conversationId: string,
+  messageId: string | null
+): Promise<void> {
+  const { error } = await supabase.rpc('pin_chat_message', {
+    p_conversation_id: conversationId,
+    p_message_id: messageId,
+  });
+  if (error) throw error;
+}
+
+export async function getChatPinnedMessage(
+  conversationId: string
+): Promise<ChatPinnedMessage | null> {
+  const { data, error } = await supabase.rpc('get_chat_pinned_message', {
+    p_conversation_id: conversationId,
+  });
+  if (error) throw error;
+  const row = ((data ?? []) as Record<string, unknown>[])[0];
+  if (!row) return null;
+  return {
+    messageId: row.message_id as string,
+    body: row.body as string,
+    senderId: row.sender_id as string,
+    senderName: (row.sender_name as string) || null,
+    pinnedByName: (row.pinned_by_name as string) || null,
+    pinnedAt: (row.pinned_at as string) || null,
+  };
+}
+
+/** Avisa no sino quem foi mencionado (@) na mensagem que acabou de ser enviada. */
+export async function notifyChatMentions(messageId: string, userIds: string[]): Promise<void> {
+  if (userIds.length === 0) return;
+  const { error } = await supabase.rpc('notify_chat_mentions', {
+    p_message_id: messageId,
+    p_user_ids: userIds.slice(0, 20),
+  });
+  if (error) throw error;
 }
 
 /** Linha alterada (nova ou, na exclusão, a antiga) de um evento do tempo real. */
@@ -655,5 +709,68 @@ export function subscribeToChatMessages(
   return () => {
     intentionallyClosed = true;
     void supabase.removeChannel(channel);
+  };
+}
+
+export interface ChatRecordSummary {
+  titulo: string;
+  situacao: string;
+  detalhe: string;
+  rota: string;
+}
+
+const recordTons = (valor: unknown) =>
+  `${(Number(valor) || 0).toLocaleString('pt-BR', { maximumFractionDigits: 3 })} t`;
+
+/** Resumo de uma carga ou pedido citado no chat (respeita o acesso de quem vê). */
+export async function getChatRecordSummary(
+  kind: 'carregamento' | 'pedido',
+  numero: string
+): Promise<ChatRecordSummary | null> {
+  if (kind === 'carregamento') {
+    const { data, error } = await supabase
+      .from('carregamentos')
+      .select(
+        `numero_carregamento, status, quantidade_total, quantidade_carregada, cliente_nome,
+         pedidos_venda!carregamentos_pedido_venda_id_fkey(cliente_nome_novo, cidade_entrega, estado_entrega)`
+      )
+      .eq('numero_carregamento', numero)
+      .maybeSingle();
+    if (error || !data) return null;
+    const row = data as Record<string, unknown>;
+    const pedido = (row.pedidos_venda ?? {}) as Record<string, unknown>;
+    const cliente = (pedido.cliente_nome_novo as string) || (row.cliente_nome as string) || '';
+    const destino = [pedido.cidade_entrega, pedido.estado_entrega].filter(Boolean).join('/');
+    return {
+      titulo: String(row.numero_carregamento),
+      situacao:
+        CARREGAMENTO_STATUS_LABEL[row.status as keyof typeof CARREGAMENTO_STATUS_LABEL] ??
+        String(row.status ?? ''),
+      detalhe: [
+        cliente,
+        `${recordTons(row.quantidade_carregada)} de ${recordTons(row.quantidade_total)}`,
+        destino,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      rota: `/carregamento_lista?busca=${encodeURIComponent(String(row.numero_carregamento))}`,
+    };
+  }
+  const { data, error } = await supabase
+    .from('pedidos_venda')
+    .select('numero_pedido, status, cliente_nome_novo, saldo_disponivel, quantidade_real')
+    .eq('numero_pedido', numero)
+    .maybeSingle();
+  if (error || !data) return null;
+  const row = data as Record<string, unknown>;
+  return {
+    titulo: `Pedido ${row.numero_pedido}`,
+    situacao:
+      PEDIDO_STATUS_LABEL[row.status as keyof typeof PEDIDO_STATUS_LABEL] ??
+      String(row.status ?? ''),
+    detalhe: [row.cliente_nome_novo as string, `saldo ${recordTons(row.saldo_disponivel)}`]
+      .filter(Boolean)
+      .join(' · '),
+    rota: `/pedidos_venda?busca=${encodeURIComponent(String(row.numero_pedido))}`,
   };
 }

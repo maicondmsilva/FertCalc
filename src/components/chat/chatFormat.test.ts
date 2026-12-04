@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatConversation, ChatMessage } from '../../types/chat.types';
 import {
+  extractRecordRefs,
+  filterMentionCandidates,
+  mentionQueryAt,
+  mentionedUserIds,
+  splitRichText,
   buildTimeline,
   dayLabel,
   filterConversations,
@@ -106,5 +111,35 @@ describe('chatFormat', () => {
   it('traduz o status de presença', () => {
     expect(statusLabel('do_not_disturb')).toBe('Não perturbe');
     expect(statusLabel(undefined)).toBe('Disponível');
+  });
+
+  it('acha #CAR e #PV citados (sem repetir, até 3)', () => {
+    expect(extractRecordRefs('Ver #CAR-2026-0007 e #PV-627859, de novo #car-2026-0007')).toEqual([
+      { kind: 'carregamento', numero: 'CAR-2026-0007', token: '#CAR-2026-0007' },
+      { kind: 'pedido', numero: '627859', token: '#PV-627859' },
+    ]);
+    expect(extractRecordRefs('sem nada aqui CAR-2026-0007')).toEqual([]);
+  });
+
+  it('destaca @menção de participante, links e registros', () => {
+    const membros = { u2: 'Maria Souza', u3: 'Carlos' };
+    const partes = splitRichText('Oi @Maria Souza, veja #PV-108 em https://x.com', membros);
+    expect(partes.map((p) => p.type)).toEqual([
+      'text',
+      'mention',
+      'text',
+      'record',
+      'text',
+      'link',
+    ]);
+    expect(splitRichText('@Fulano', membros)).toEqual([{ type: 'text', text: '@Fulano' }]);
+    expect(mentionedUserIds('@Carlos e @Maria Souza e @Carlos', membros, 'u3')).toEqual(['u2']);
+  });
+
+  it('reconhece o @ sendo digitado e sugere participantes sem acento', () => {
+    expect(mentionQueryAt('Oi @ma', 6)).toEqual({ query: 'ma', start: 3 });
+    expect(mentionQueryAt('email@ma', 8)).toBeNull();
+    const membros = { me: 'Eu', u2: 'Márcia Lima', u3: 'João Mattos' };
+    expect(filterMentionCandidates(membros, 'ma', 'me').map((c) => c.id)).toEqual(['u2', 'u3']);
   });
 });

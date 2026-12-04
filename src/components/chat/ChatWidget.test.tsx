@@ -36,6 +36,10 @@ const mocks = vi.hoisted(() => ({
   sendChatMessageWithAttachments: vi.fn(),
   validateChatAttachmentFiles: vi.fn(),
   uploadOwnChatAvatar: vi.fn(),
+  getChatPinnedMessage: vi.fn(),
+  pinChatMessage: vi.fn(),
+  notifyChatMentions: vi.fn(),
+  getChatRecordSummary: vi.fn(),
   showError: vi.fn(),
 }));
 
@@ -58,6 +62,10 @@ vi.mock('../../services/chatService', () => ({
   markChatRead: mocks.markChatRead,
   recordChatOperationMetric: mocks.recordChatOperationMetric,
   sendChatMessage: mocks.sendChatMessage,
+  getChatPinnedMessage: mocks.getChatPinnedMessage,
+  pinChatMessage: mocks.pinChatMessage,
+  notifyChatMentions: mocks.notifyChatMentions,
+  getChatRecordSummary: mocks.getChatRecordSummary,
   renameGroupChat: mocks.renameGroupChat,
   subscribeToChatMessages: mocks.subscribeToChatMessages,
   subscribeToChatReactions: mocks.subscribeToChatReactions,
@@ -141,6 +149,10 @@ beforeEach(() => {
   mocks.updateChatPreferences.mockResolvedValue(undefined);
   mocks.toggleChatMessageReaction.mockResolvedValue(true);
   mocks.recordChatOperationMetric.mockResolvedValue(undefined);
+  mocks.getChatPinnedMessage.mockResolvedValue(null);
+  mocks.pinChatMessage.mockResolvedValue(undefined);
+  mocks.notifyChatMentions.mockResolvedValue(undefined);
+  mocks.getChatRecordSummary.mockResolvedValue(null);
   mocks.subscribeToChatMessages.mockImplementation(
     (_userId: string, messageCallback: typeof onMessage, statusCallback: typeof onStatus) => {
       onMessage = messageCallback;
@@ -515,5 +527,59 @@ describe('ChatWidget resiliente', () => {
     fireEvent.click(screen.getByText('Cancelar'));
     expect(screen.queryByText('Excluir para todos')).toBeNull();
     expect(mocks.deleteChatMessage).not.toHaveBeenCalled();
+  });
+
+  it('menciona com @, destaca o nome e avisa a pessoa mencionada', async () => {
+    mocks.sendChatMessage.mockResolvedValue({
+      ...message,
+      id: 'message-9',
+      senderId: currentUser.id,
+      body: 'Oi @Maria confere?',
+    });
+    await openConversation();
+    const composer = screen.getByLabelText('Mensagem do chat') as HTMLTextAreaElement;
+    fireEvent.change(composer, { target: { value: 'Oi @Ma', selectionStart: 6 } });
+    fireEvent.mouseDown(await screen.findByRole('option', { name: /Maria/ }));
+    expect(composer.value).toBe('Oi @Maria ');
+    fireEvent.change(composer, { target: { value: 'Oi @Maria confere?' } });
+    fireEvent.click(screen.getByLabelText('Enviar mensagem'));
+    await waitFor(() =>
+      expect(mocks.notifyChatMentions).toHaveBeenCalledWith('message-9', ['user-2'])
+    );
+    expect((await screen.findByText('@Maria')).className).toContain('rounded');
+  });
+
+  it('fixa uma mensagem e mostra a faixa no topo', async () => {
+    await openConversation();
+    mocks.getChatPinnedMessage.mockResolvedValue({
+      messageId: 'message-1',
+      body: 'Mensagem anterior',
+      senderId: 'user-2',
+      senderName: 'Maria',
+      pinnedByName: 'Ana',
+      pinnedAt: '2026-09-23T10:05:00.000Z',
+    });
+    fireEvent.click(screen.getByLabelText('Fixar mensagem no topo'));
+    await waitFor(() =>
+      expect(mocks.pinChatMessage).toHaveBeenCalledWith('conversation-1', 'message-1')
+    );
+    expect(await screen.findByText(/Fixada por Ana/)).toBeDefined();
+    fireEvent.click(screen.getAllByLabelText('Desafixar mensagem')[0]);
+    await waitFor(() => expect(mocks.pinChatMessage).toHaveBeenCalledWith('conversation-1', null));
+  });
+
+  it('mostra o cartão da carga citada com #CAR', async () => {
+    mocks.listChatMessages.mockResolvedValue([{ ...message, body: 'Chegou a #CAR-2026-0007' }]);
+    mocks.getChatRecordSummary.mockResolvedValue({
+      titulo: 'CAR-2026-0007',
+      situacao: 'Em carregamento',
+      detalhe: 'Agro Silva · 10 t de 35 t',
+      rota: '/carregamento_lista?busca=CAR-2026-0007',
+    });
+    render(<ChatWidget currentUser={currentUser} />);
+    fireEvent.click(screen.getByLabelText('Abrir chat interno'));
+    fireEvent.click(await screen.findByText('Maria'));
+    expect(await screen.findByText('CAR-2026-0007 · Em carregamento')).toBeDefined();
+    expect(mocks.getChatRecordSummary).toHaveBeenCalledWith('carregamento', 'CAR-2026-0007');
   });
 });
