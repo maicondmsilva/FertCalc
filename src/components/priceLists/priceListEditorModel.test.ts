@@ -12,6 +12,7 @@ import {
   getDraftSaveProblem,
   isDraftDirty,
   materialGuarantees,
+  microToRow,
   moveMaterial,
   orderForDisplay,
   parsePriceInput,
@@ -162,5 +163,25 @@ describe('editor de lista de preço', () => {
       'Preço (US$/t)': 1460,
     });
     expect(rows[1]['Preço (US$/t)']).toBe('');
+  });
+});
+
+describe('microToRow', () => {
+  it('leva a fonte de NPK do micro para a lista', () => {
+    const row = microToRow({
+      id: 'zn',
+      code: 'ZN',
+      name: 'Sulfato de Zinco Amoniacal',
+      n: 10,
+      p: 0,
+      k: 2,
+      microGuarantees: [{ name: 'Zn', value: 20 }],
+    });
+    expect(row).toMatchObject({ type: 'micro', n: 10, p: 0, k: 2 });
+  });
+
+  it('micro sem NPK cadastrado fica com zero', () => {
+    const row = microToRow({ id: 'b', code: 'B', name: 'Ácido Bórico', microGuarantees: [] });
+    expect(row).toMatchObject({ n: 0, p: 0, k: 0 });
   });
 });

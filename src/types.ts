@@ -401,6 +401,10 @@ export interface MicroMaterial {
   organizationId?: string;
   code: string;
   name: string;
+  /** Fonte de NPK do micro (%); 0 quando o micro não tem NPK. */
+  n?: number;
+  p?: number;
+  k?: number;
   microGuarantees: MicroGuarantee[];
   categories?: string[];
   formulaSuffix?: string;

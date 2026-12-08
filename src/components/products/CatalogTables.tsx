@@ -49,6 +49,11 @@ interface ProductTableProps {
 function guaranteeText(item: UnifiedProduct): string {
   const parts: string[] = [];
   if (item.type === 'macro') parts.push(`${item.n}-${item.p}-${item.k}`);
+  // Micro com fonte de NPK: mostra só o que ele tem (ex.: "N 10%").
+  if (item.type === 'micro')
+    (['n', 'p', 'k'] as const)
+      .filter((key) => Number(item[key]) > 0)
+      .forEach((key) => parts.push(`${key.toUpperCase()} ${Number(item[key])}%`));
   (item.microGuarantees || []).forEach((guarantee) => {
     if (guarantee.name) parts.push(`${guarantee.name} ${guarantee.value}%`);
   });
