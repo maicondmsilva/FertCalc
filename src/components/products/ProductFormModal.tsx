@@ -81,15 +81,23 @@ export default function ProductFormModal({
   const activeNutrients = nutrientes.filter((nutriente) => nutriente.ativo);
   const selectedLocations = form.extraLoadingLocationIds || [];
 
-  const guaranteeSummary = [
-    ...(type === 'macro'
+  // Macro: N, P, K, S e Ca próprios. Micro: só N, P e K (fonte de NPK, quando houver).
+  const ownKeys =
+    type === 'macro'
       ? (['n', 'p', 'k', 's', 'ca'] as const)
-          .filter((key) => Number(form[key]) > 0)
-          .map((key) => `${key === 'ca' ? 'Ca' : key.toUpperCase()} ${Number(form[key])}%`)
-      : []),
+      : type === 'micro'
+        ? (['n', 'p', 'k'] as const)
+        : [];
+  const guaranteeSummary = [
+    ...ownKeys
+      .filter((key) => Number(form[key]) > 0)
+      .map((key) => ({
+        text: `${key === 'ca' ? 'Ca' : key.toUpperCase()} ${Number(form[key])}%`,
+        npk: type === 'micro',
+      })),
     ...guarantees
       .filter((guarantee) => guarantee.name && Number(guarantee.value) > 0)
-      .map((guarantee) => `${guarantee.name} ${Number(guarantee.value)}%`),
+      .map((guarantee) => ({ text: `${guarantee.name} ${Number(guarantee.value)}%`, npk: false })),
   ];
 
   const title = viewMode
@@ -166,6 +174,34 @@ export default function ProductFormModal({
           title="Garantias"
           description="O cálculo soma todas as garantias, inclusive micros dentro de um macro."
         >
+          {type === 'micro' && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-3">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
+                <span className="text-xs font-bold uppercase tracking-wide text-amber-800">
+                  Fonte de NPK
+                </span>
+                <span className="text-[11px] text-amber-700">Deixe 0 se o micro não tiver NPK</span>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {(['n', 'p', 'k'] as const).map((key) => (
+                  <Field key={key} label={`${key.toUpperCase()} %`}>
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.01"
+                      inputMode="decimal"
+                      disabled={viewMode}
+                      value={Number(form[key]) || 0}
+                      onChange={(event) => set({ [key]: Number(event.target.value) })}
+                      className={`${fieldClass} bg-white text-center font-mono`}
+                    />
+                  </Field>
+                ))}
+              </div>
+            </div>
+          )}
+
           {type === 'macro' && (
             <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
               {(['n', 'p', 'k', 's', 'ca'] as const).map((key) => (
@@ -270,10 +306,12 @@ export default function ProductFormModal({
             <div className="flex flex-wrap gap-1.5" aria-label="Resumo das garantias">
               {guaranteeSummary.map((item) => (
                 <span
-                  key={item}
-                  className="rounded-full bg-emerald-50 px-2.5 py-1 font-mono text-xs font-bold text-emerald-800"
+                  key={item.text}
+                  className={`rounded-full px-2.5 py-1 font-mono text-xs font-bold ${
+                    item.npk ? 'bg-amber-100 text-amber-800' : 'bg-emerald-50 text-emerald-800'
+                  }`}
                 >
-                  {item}
+                  {item.text}
                 </span>
               ))}
             </div>

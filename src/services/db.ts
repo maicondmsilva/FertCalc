@@ -672,6 +672,9 @@ function microToDb(m: Partial<MicroMaterial>) {
   const d: Record<string, unknown> = {};
   if (m.code !== undefined) d.code = m.code;
   if (m.name !== undefined) d.name = m.name;
+  if (m.n !== undefined) d.n = m.n;
+  if (m.p !== undefined) d.p = m.p;
+  if (m.k !== undefined) d.k = m.k;
   if (m.microGuarantees !== undefined) d.micro_guarantees = m.microGuarantees;
   if (m.categories !== undefined) d.categories = m.categories;
   if (m.formulaSuffix !== undefined) d.formula_suffix = m.formulaSuffix;
@@ -690,6 +693,9 @@ function mapMicro(data: Record<string, unknown>): MicroMaterial {
     organizationId: data.organization_id,
     code: data.code,
     name: data.name,
+    n: Number(data.n) || 0,
+    p: Number(data.p) || 0,
+    k: Number(data.k) || 0,
     microGuarantees: data.micro_guarantees || [],
     categories: data.categories || [],
     formulaSuffix: data.formula_suffix,
@@ -805,6 +811,9 @@ export async function getUnifiedProducts(): Promise<UnifiedProduct[]> {
       minQuantity: m.minQuantity || 0,
       maxQuantity: m.maxQuantity || 0,
       categories: m.categories || [],
+      n: m.n || 0,
+      p: m.p || 0,
+      k: m.k || 0,
       microGuarantees: m.microGuarantees,
       formulaSuffix: m.formulaSuffix,
       isPremiumLine: m.isPremiumLine,
@@ -875,6 +884,9 @@ export async function saveUnifiedProduct(p: Partial<UnifiedProduct>, id?: string
       minQuantity: p.minQuantity,
       maxQuantity: p.maxQuantity,
       categories: p.categories || [],
+      n: p.n || 0,
+      p: p.p || 0,
+      k: p.k || 0,
       microGuarantees: p.microGuarantees || [],
       formulaSuffix: p.formulaSuffix,
       isPremiumLine: p.isPremiumLine,
@@ -888,6 +900,9 @@ export async function saveUnifiedProduct(p: Partial<UnifiedProduct>, id?: string
         min_quantity: microData.minQuantity,
         max_quantity: microData.maxQuantity,
         categories: microData.categories,
+        n: microData.n,
+        p: microData.p,
+        k: microData.k,
         micro_guarantees: microData.microGuarantees,
         formula_suffix: microData.formulaSuffix || null,
         is_premium_line: Boolean(microData.isPremiumLine),

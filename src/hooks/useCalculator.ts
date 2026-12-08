@@ -136,6 +136,12 @@ const DEFAULT_BRANCH_NAME = 'FERTIGRAN UBERABA';
 const DEFAULT_LOCAL_NAME = 'CARREGAMENTO UBERABA';
 const PURE_PRODUCT_WEIGHT = 1000;
 
+/** Fonte de NPK do micro conforme o cadastro; sem cadastro, mantém o que veio da lista. */
+const catalogNpk = (material?: { n?: number; p?: number; k?: number }) =>
+  material
+    ? { n: Number(material.n) || 0, p: Number(material.p) || 0, k: Number(material.k) || 0 }
+    : {};
+
 export function useCalculator({
   initialProposal,
   initialData,
@@ -647,6 +653,8 @@ export function useCalculator({
             })
             .map((material) => ({
               ...withOfficialListPrice(material),
+              // NPK do micro vem sempre do cadastro (listas antigas guardaram 0).
+              ...catalogNpk(catalogMicros.find((item) => item.id === material.id)),
               isOutsidePriceList: false,
               selected: false,
               quantity: 0,
@@ -674,9 +682,9 @@ export function useCalculator({
             ...m,
             type: 'micro' as const,
             price: 0,
-            n: 0,
-            p: 0,
-            k: 0,
+            n: Number(m.n) || 0,
+            p: Number(m.p) || 0,
+            k: Number(m.k) || 0,
             s: 0,
             ca: 0,
             selected: false,
