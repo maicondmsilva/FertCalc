@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Copy,
   FlaskConical,
+  Layers,
   Package,
   Search,
   SlidersHorizontal,
@@ -15,7 +16,7 @@ import {
   X,
   TrendingUp,
 } from 'lucide-react';
-import type { Embalagem, SavedFormula, TargetFormula } from '../../types';
+import type { Embalagem, FormulaBase, SavedFormula, TargetFormula } from '../../types';
 import type { ProdutoFormulado } from '../../services/produtosFormuladosService';
 import type { FormulaComparisonAlternative } from '../../utils/formulaComparison';
 import { getCalculationMode } from '../../utils/calculationMode';
@@ -51,13 +52,16 @@ import {
   type GuaranteeContribution,
 } from './betaCalculatorModel';
 import BetaConditionsPanel from './BetaConditionsPanel';
+import BetaBasesPanel from './BetaBasesPanel';
+import BetaBaseResult from './BetaBaseResult';
+import { baseMemberMap, buildBaseSummaries, groupCompositionRows } from './baseModel';
 import GuaranteeSumStrip from './GuaranteeSumStrip';
 import { Switch } from '../products/catalogUi';
 import { isZeroText } from '../ui/NumericInput';
 import { buildGuaranteeBreakdown, type GuaranteeRow } from '../../utils/guaranteeBreakdown';
 import type { BetaCalculator } from './SimplifiedCalculatorBeta';
 
-type Panel = 'conditions' | 'micros' | 'compare' | null;
+type Panel = 'conditions' | 'micros' | 'compare' | 'bases' | null;
 
 interface BetaFormulaCardProps {
   calculation: TargetFormula;
@@ -305,6 +309,18 @@ export default function BetaFormulaCard({
   }, [calculation.formula]);
 
   const composition = useMemo(() => buildCompositionTable(calculation), [calculation]);
+  const bases = useMemo(() => calculation.bases ?? [], [calculation.bases]);
+  const baseMembers = useMemo(() => baseMemberMap(bases), [bases]);
+  const baseSummaries = useMemo(
+    () => (calculation.summary ? buildBaseSummaries(calculation) : []),
+    [calculation]
+  );
+  const compositionGroups = useMemo(
+    () => groupCompositionRows(composition.rows, baseSummaries, bases),
+    [composition.rows, baseSummaries, bases]
+  );
+  const baseNameOf = (productId: string) =>
+    bases.find((base) => base.id === baseMembers.get(productId))?.nome;
   const rounding = calculation.arredondamento;
   const showRounding = Boolean(
     calculation.arredondarBatida && rounding && rounding.status !== 'nao_fecha'
@@ -344,7 +360,40 @@ export default function BetaFormulaCard({
         .sort((left, right) => left.name.localeCompare(right.name, 'pt-BR')),
     [calculation.macros, calculation.micros, macros, micros]
   );
-  const enabledProducts = availableProducts.filter((material) => material.selected);
+  // Produtos de base aparecem no painel Bases, não entre os habilitados da fórmula.
+  const enabledProducts = availableProducts.filter(
+    (material) => material.selected && !baseMembers.has(material.id)
+  );
+
+  /**
+   * Altera as bases e limpa o resultado. Produtos que saem de uma base voltam
+   * desmarcados para a lista da fórmula (entravam só pela base).
+   */
+  const updateBases = (next: FormulaBase[], releasedIds: string[] = []) => {
+    const released = new Set(releasedIds);
+    const release = (materials: TargetFormula['macros']) =>
+      released.size === 0
+        ? materials
+        : materials.map((material) =>
+            released.has(material.id) ? { ...material, selected: false, quantity: 0 } : material
+          );
+    setCalculations((current) =>
+      current.map((item) =>
+        item.id === calculation.id
+          ? {
+              ...item,
+              bases: next,
+              macros: release(item.macros),
+              micros: release(item.micros),
+              summary: undefined,
+              approximation: undefined,
+              notClosed: undefined,
+              arredondamento: undefined,
+            }
+          : item
+      )
+    );
+  };
 
   const microTargetNames = useMemo(() => {
     const names = new Map(
@@ -564,6 +613,77 @@ export default function BetaFormulaCard({
       )
     : [];
 
+  const renderCompositionRow = (row: (typeof composition.rows)[number], nested = false) => (
+    <tr
+      key={row.id}
+      className={`border-t border-stone-100 text-right tabular-nums ${
+        showRounding && rounding?.entraram.includes(row.id) ? 'bg-emerald-50/70' : ''
+      } ${nested ? 'text-stone-600' : ''}`}
+    >
+      <td
+        className={`py-2.5 text-left font-semibold text-stone-800 ${
+          nested ? 'pl-9 pr-4 font-medium text-stone-700' : 'px-4'
+        }`}
+      >
+        <span
+          className={`mr-2 inline-block h-2 w-2 rounded-full align-middle ${
+            row.type === 'macro' ? 'bg-emerald-600' : 'bg-cyan-600'
+          }`}
+        />
+        {row.name}
+        {row.isCustom && (
+          <span className="ml-2 rounded bg-violet-100 px-1.5 py-0.5 text-xs font-bold text-violet-800">
+            personalizada
+          </span>
+        )}
+        {row.isUnpriced && (
+          <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-bold text-amber-800">
+            sem preço
+          </span>
+        )}
+        {row.isManualPrice && !row.isUnpriced && (
+          <span className="ml-2 rounded bg-blue-100 px-1.5 py-0.5 text-xs font-bold text-blue-800">
+            preço manual
+          </span>
+        )}
+        {showRounding && rounding?.sobra?.produtoId === row.id && (
+          <span className="ml-2 rounded bg-sky-100 px-1.5 py-0.5 text-xs font-bold text-sky-800">
+            recebeu a sobra
+          </span>
+        )}
+        {showRounding && rounding?.entraram.includes(row.id) && (
+          <span className="ml-2 rounded bg-emerald-200 px-1.5 py-0.5 text-xs font-bold text-emerald-900">
+            entrou
+          </span>
+        )}
+      </td>
+      <td className="px-3 py-2.5 font-black text-stone-900">{formatKg(row.quantity)}</td>
+      {showRounding && (
+        <td className="px-3 py-2.5 text-stone-400">
+          {rounding?.quantidadesSemArredondar[row.id]
+            ? formatKg(rounding.quantidadesSemArredondar[row.id])
+            : '—'}
+        </td>
+      )}
+      <td className="whitespace-nowrap px-3 py-2.5 text-stone-600">
+        {formatPercent(row.percent)}
+        <span
+          className="ml-2 inline-block h-1.5 rounded-full bg-emerald-200 align-middle"
+          style={{ width: `${Math.max(2, Math.round(row.percent * 0.8))}px` }}
+        />
+      </td>
+      <td className="px-3 py-2.5 text-left text-sm">
+        <GuaranteeList items={row.guarantees} />
+      </td>
+      <td className="whitespace-nowrap px-3 py-2.5 text-stone-600">
+        {formatMoney(row.price, currency)}/t
+      </td>
+      <td className="whitespace-nowrap px-4 py-2.5 font-black text-stone-900">
+        {formatMoney(row.value, currency)}
+      </td>
+    </tr>
+  );
+
   const rail = (
     <>
       <RailButton
@@ -586,6 +706,15 @@ export default function BetaFormulaCard({
           active={panel === 'micros'}
           badge={activeMicroTargets.length}
           onClick={() => togglePanel('micros')}
+        />
+      )}
+      {!isFreeProducts && (
+        <RailButton
+          icon={Layers}
+          label="Bases"
+          active={panel === 'bases'}
+          badge={bases.length}
+          onClick={() => togglePanel('bases')}
         />
       )}
       {!isFreeProducts && canCompareFormulas && (
@@ -1024,6 +1153,16 @@ export default function BetaFormulaCard({
           </section>
         )}
 
+        {panel === 'bases' && !isFreeProducts && (
+          <BetaBasesPanel
+            bases={bases}
+            products={availableProducts}
+            disabled={formulaLocked}
+            onChange={updateBases}
+            onClose={() => setPanel(null)}
+          />
+        )}
+
         {panel === 'compare' && !isFreeProducts && (
           <section className="rounded-2xl border border-violet-200 bg-violet-50/50 p-4">
             <div className="mb-3 flex items-start justify-between gap-3">
@@ -1249,6 +1388,13 @@ export default function BetaFormulaCard({
           </section>
         )}
 
+        {/* Bases calculadas: composição por tonelada de base */}
+        {summary &&
+          !isFreeProducts &&
+          baseSummaries.map((base) => (
+            <BetaBaseResult key={base.id} base={base} currency={currency} />
+          ))}
+
         {/* Composição + preços */}
         {summary ? (
           <div className="grid gap-4 @6xl:grid-cols-[minmax(0,1fr)_340px]">
@@ -1273,76 +1419,37 @@ export default function BetaFormulaCard({
                   </tr>
                 </thead>
                 <tbody>
-                  {composition.rows.map((row) => (
-                    <tr
-                      key={row.id}
-                      className={`border-t border-stone-100 text-right tabular-nums ${
-                        showRounding && rounding?.entraram.includes(row.id)
-                          ? 'bg-emerald-50/70'
-                          : ''
-                      }`}
-                    >
-                      <td className="px-4 py-2.5 text-left font-semibold text-stone-800">
-                        <span
-                          className={`mr-2 inline-block h-2 w-2 rounded-full align-middle ${
-                            row.type === 'macro' ? 'bg-emerald-600' : 'bg-cyan-600'
-                          }`}
-                        />
-                        {row.name}
-                        {row.isCustom && (
-                          <span className="ml-2 rounded bg-violet-100 px-1.5 py-0.5 text-xs font-bold text-violet-800">
-                            personalizada
-                          </span>
-                        )}
-                        {row.isUnpriced && (
-                          <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-bold text-amber-800">
-                            sem preço
-                          </span>
-                        )}
-                        {row.isManualPrice && !row.isUnpriced && (
-                          <span className="ml-2 rounded bg-blue-100 px-1.5 py-0.5 text-xs font-bold text-blue-800">
-                            preço manual
-                          </span>
-                        )}
-                        {showRounding && rounding?.sobra?.produtoId === row.id && (
-                          <span className="ml-2 rounded bg-sky-100 px-1.5 py-0.5 text-xs font-bold text-sky-800">
-                            recebeu a sobra
-                          </span>
-                        )}
-                        {showRounding && rounding?.entraram.includes(row.id) && (
-                          <span className="ml-2 rounded bg-emerald-200 px-1.5 py-0.5 text-xs font-bold text-emerald-900">
-                            entrou
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5 font-black text-stone-900">
-                        {formatKg(row.quantity)}
-                      </td>
-                      {showRounding && (
-                        <td className="px-3 py-2.5 text-stone-400">
-                          {rounding?.quantidadesSemArredondar[row.id]
-                            ? formatKg(rounding.quantidadesSemArredondar[row.id])
-                            : '—'}
-                        </td>
-                      )}
-                      <td className="whitespace-nowrap px-3 py-2.5 text-stone-600">
-                        {formatPercent(row.percent)}
-                        <span
-                          className="ml-2 inline-block h-1.5 rounded-full bg-emerald-200 align-middle"
-                          style={{ width: `${Math.max(2, Math.round(row.percent * 0.8))}px` }}
-                        />
-                      </td>
-                      <td className="px-3 py-2.5 text-left text-sm">
-                        <GuaranteeList items={row.guarantees} />
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2.5 text-stone-600">
-                        {formatMoney(row.price, currency)}/t
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-2.5 font-black text-stone-900">
-                        {formatMoney(row.value, currency)}
-                      </td>
-                    </tr>
-                  ))}
+                  {compositionGroups.map((group) =>
+                    group.kind === 'row' ? (
+                      renderCompositionRow(group.row)
+                    ) : (
+                      <React.Fragment key={`base-${group.base.id}`}>
+                        <tr className="border-t border-orange-200 bg-orange-50 text-right tabular-nums">
+                          <td className="px-4 py-2.5 text-left font-black text-orange-950">
+                            <Layers className="mr-1.5 inline h-4 w-4 align-[-2px]" />
+                            {group.base.nome} · {group.base.npkLabel}
+                          </td>
+                          <td className="px-3 py-2.5 font-black text-stone-900">
+                            {formatKg(group.quantity)}
+                          </td>
+                          {showRounding && <td className="px-3 py-2.5" />}
+                          <td className="px-3 py-2.5 text-stone-600">
+                            {formatPercent(group.percent)}
+                          </td>
+                          <td className="px-3 py-2.5 text-left text-sm">
+                            <GuaranteeList items={group.guarantees} />
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2.5 text-stone-600">
+                            {formatMoney(group.base.costPerTon, currency)}/t
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-2.5 font-black text-stone-900">
+                            {formatMoney(group.value, currency)}
+                          </td>
+                        </tr>
+                        {group.rows.map((row) => renderCompositionRow(row, true))}
+                      </React.Fragment>
+                    )
+                  )}
                   {showRounding &&
                     roundingNames.sairam.map((item) => (
                       <tr
@@ -1380,7 +1487,14 @@ export default function BetaFormulaCard({
               <ul className="divide-y divide-stone-100 @2xl:hidden">
                 {composition.rows.map((row) => (
                   <li key={row.id} className="grid grid-cols-[1fr_auto] gap-x-3 px-4 py-2.5">
-                    <span className="font-semibold text-stone-800">{row.name}</span>
+                    <span className="font-semibold text-stone-800">
+                      {row.name}
+                      {baseNameOf(row.id) && (
+                        <span className="ml-2 rounded bg-orange-100 px-1.5 py-0.5 text-xs font-bold text-orange-800">
+                          {baseNameOf(row.id)}
+                        </span>
+                      )}
+                    </span>
                     <span className="text-right font-black tabular-nums">
                       {formatMoney(row.value, currency)}
                     </span>

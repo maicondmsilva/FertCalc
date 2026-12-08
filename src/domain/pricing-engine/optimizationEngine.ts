@@ -34,6 +34,21 @@ export interface FormulaOptimizationInput {
   macros: RawMaterial[];
   micros: RawMaterial[];
   incompatibilityRules: IncompatibilityRule[];
+  /** Bases (pré-misturas): os produtos de cada uma entram na fórmula só por ela. */
+  bases?: OptimizationBase[];
+}
+
+/**
+ * Base dentro da fórmula. A quantidade de cada produto da base na fórmula é a
+ * variável do produto; a base é a soma delas. O mínimo e o máximo de cada
+ * produto valem por tonelada de base (não na fórmula).
+ */
+export interface OptimizationBase {
+  id: string;
+  materialIds: string[];
+  /** Quantidade mínima/máxima da base na fórmula (kg por tonelada). */
+  minKg?: number;
+  maxKg?: number;
 }
 
 export interface FormulaOptimizationResult {
@@ -45,6 +60,20 @@ export interface FormulaOptimizationResult {
 }
 
 const numeric = (value: unknown): number => Number(value) || 0;
+
+/** Produto → base a que pertence (só bases com ao menos um produto). */
+export function baseMembership(bases: OptimizationBase[] = []): Map<string, OptimizationBase> {
+  const membership = new Map<string, OptimizationBase>();
+  bases.forEach((base) =>
+    base.materialIds.forEach((id) => {
+      if (!membership.has(id)) membership.set(id, base);
+    })
+  );
+  return membership;
+}
+
+const constraintKey = (prefix: string, id: string) => `${prefix}_${id}`;
+const BATCH_WEIGHT = 1000;
 
 /**
  * Quanto cada garantia N, P e K pode ficar acima do alvo (em pontos percentuais).
@@ -96,7 +125,9 @@ export function buildFormulaOptimizationModel({
   macros,
   micros,
   incompatibilityRules,
+  bases = [],
 }: FormulaOptimizationInput): OptimizationModel {
+  const membership = baseMembership(bases);
   const usesMagnesiumRange = numeric(targetMg) > 0;
   const normalizedMicroTargets = new Map<string, { name: string; value: number }>();
   Object.entries(targetMicros)
@@ -147,6 +178,7 @@ export function buildFormulaOptimizationModel({
 
   const availableMaterials = [...macros, ...micros].filter((material) => material.selected);
   availableMaterials.forEach((material) => {
+    if (membership.has(material.id)) return;
     const useVariable = `use_${material.id}`;
     const useLimit = `use_limit_${material.id}`;
     const minimumLink = `link_min_${material.id}`;
@@ -198,6 +230,13 @@ export function buildFormulaOptimizationModel({
     }
   });
 
+  addBaseVariables(model, availableMaterials, bases, {
+    targetS,
+    targetCa,
+    usesMagnesiumRange,
+    microTargets,
+  });
+
   incompatibilityRules.forEach((rule, index) => {
     if (
       availableMaterials.some((material) => material.id === rule.materialAId) &&
@@ -211,6 +250,120 @@ export function buildFormulaOptimizationModel({
   });
 
   return model;
+}
+
+/** Contribuição de um produto em cada restrição de garantia (mesma regra dos demais). */
+function nutrientCoefficients(
+  material: RawMaterial,
+  context: {
+    targetS: number;
+    targetCa: number;
+    usesMagnesiumRange: boolean;
+    microTargets: Array<{ key: string; constraint: string }>;
+  }
+): Variable {
+  const sulfurPercentage = getMaterialSecondaryNutrientPercentage(material, 's');
+  const calciumPercentage = getMaterialSecondaryNutrientPercentage(material, 'ca');
+  const magnesiumPercentage = getMaterialMagnesiumPercentage(material);
+  const microContributions = Object.fromEntries(
+    context.microTargets.flatMap(({ key, constraint }) => {
+      const guarantee = (material.microGuarantees || [])
+        .filter((item) => normalizeMicronutrientKey(item.name) === key)
+        .reduce((total, item) => total + numeric(item.value), 0);
+      return guarantee > 0 ? [[constraint, guarantee / 100]] : [];
+    })
+  );
+  return {
+    ...(numeric(material.n) !== 0 ? { n_eq: numeric(material.n) / 100 } : {}),
+    ...(numeric(material.p) !== 0 ? { p_eq: numeric(material.p) / 100 } : {}),
+    ...(numeric(material.k) !== 0 ? { k_eq: numeric(material.k) / 100 } : {}),
+    ...(context.targetS > 0 && sulfurPercentage !== 0 ? { s_eq: sulfurPercentage / 100 } : {}),
+    ...(context.targetCa > 0 && calciumPercentage !== 0 ? { ca_eq: calciumPercentage / 100 } : {}),
+    ...(context.usesMagnesiumRange && magnesiumPercentage !== 0
+      ? { mg_eq: magnesiumPercentage / 100 }
+      : {}),
+    ...microContributions,
+  };
+}
+
+/**
+ * Produtos de base: cada um é uma variável (kg na fórmula) que soma na base.
+ * - A base fica entre o mínimo e o máximo informados (kg na fórmula).
+ * - Máximo do produto por tonelada de base: kg ≤ máx/1000 × base.
+ * - Mínimo, se o produto entrar: kg ≥ mín/1000 × base (binária use_<id>).
+ * - Fixo (mín = máx): kg = qtd/1000 × base.
+ * Tudo linear: a composição da base sai do mesmo cálculo, pelo menor custo.
+ */
+function addBaseVariables(
+  model: OptimizationModel,
+  availableMaterials: RawMaterial[],
+  bases: OptimizationBase[],
+  context: Parameters<typeof nutrientCoefficients>[1]
+) {
+  const membership = baseMembership(bases);
+  bases.forEach((base) => {
+    const members = availableMaterials.filter(
+      (material) => membership.get(material.id)?.id === base.id
+    );
+    if (members.length === 0) return;
+    const totalKey = constraintKey('base_total', base.id);
+    const minKg = numeric(base.minKg);
+    const maxKg = numeric(base.maxKg);
+    model.constraints[totalKey] = {
+      min: Math.max(0, minKg),
+      ...(maxKg > 0 ? { max: maxKg } : {}),
+    };
+
+    members.forEach((material) => {
+      const useVariable = `use_${material.id}`;
+      const useLimit = `use_limit_${material.id}`;
+      const maximumLink = `link_max_${material.id}`;
+      model.variables[material.id] = {
+        cost: numeric(material.price),
+        ...nutrientCoefficients(material, context),
+        weight: 1,
+        [totalKey]: 1,
+        [maximumLink]: 1,
+      };
+      model.variables[useVariable] = {
+        cost: 0.01,
+        [useLimit]: 1,
+        [maximumLink]: -BATCH_WEIGHT,
+      };
+      model.ints[useVariable] = 1;
+      model.constraints[useLimit] = { max: 1 };
+      model.constraints[maximumLink] = { max: 0 };
+    });
+
+    // Limites por tonelada de base: kg_i − fração × Σ kg_j (j = produtos da base).
+    const addShare = (name: string, owner: RawMaterial, share: number) => {
+      members.forEach((member) => {
+        model.variables[member.id][name] = (member.id === owner.id ? 1 : 0) - share;
+      });
+    };
+    members.forEach((material) => {
+      const minimum = numeric(material.minQty);
+      const maximum = numeric(material.maxQty);
+      if (minimum > 0 && minimum === maximum) {
+        const name = constraintKey('base_fix', material.id);
+        model.constraints[name] = { equal: 0 };
+        addShare(name, material, minimum / BATCH_WEIGHT);
+        return;
+      }
+      if (maximum > 0 && maximum < BATCH_WEIGHT) {
+        const name = constraintKey('base_max', material.id);
+        model.constraints[name] = { max: 0 };
+        addShare(name, material, maximum / BATCH_WEIGHT);
+      }
+      if (minimum > 0) {
+        // Se não entrar (use = 0), a restrição fica folgada: −fração × base ≥ −1000.
+        const name = constraintKey('base_min', material.id);
+        model.constraints[name] = { min: -BATCH_WEIGHT };
+        addShare(name, material, minimum / BATCH_WEIGHT);
+        model.variables[`use_${material.id}`][name] = -BATCH_WEIGHT;
+      }
+    });
+  });
 }
 
 export function optimizeFormula(input: FormulaOptimizationInput): FormulaOptimizationResult {
@@ -261,7 +414,6 @@ export interface BatchRoundingResult extends Omit<FormulaOptimizationResult, 'fe
 }
 
 const USED_EPSILON = 1e-6;
-const BATCH_WEIGHT = 1000;
 
 /** Produto com quantidade fixa: mínimo igual ao máximo (cadastro ou informado na hora). */
 const isFixedQuantity = (material: RawMaterial) =>
@@ -298,7 +450,13 @@ function solveInteger(
     );
   const restricted = { ...input, macros: restrict(input.macros), micros: restrict(input.micros) };
   const selected = [...restricted.macros, ...restricted.micros].filter((m) => m.selected);
-  const fixedIds = new Set(selected.filter(isFixedQuantity).map((material) => material.id));
+  // Em produto de base, mínimo = máximo é fixo por tonelada de base, não na fórmula.
+  const baseIds = baseMembership(input.bases);
+  const fixedIds = new Set(
+    selected
+      .filter((material) => isFixedQuantity(material) && !baseIds.has(material.id))
+      .map((material) => material.id)
+  );
   const fixedTotal = selected
     .filter((material) => fixedIds.has(material.id))
     .reduce((total, material) => total + numeric(material.minQty), 0);
@@ -348,6 +506,7 @@ function solveInteger(
       (material) =>
         material.selected &&
         !fixedIds.has(material.id) &&
+        !baseIds.has(material.id) &&
         (!allowedIds || allowedIds.has(material.id)) &&
         material.quantity + remainderKg <= (numeric(material.maxQty) || BATCH_WEIGHT) + 1e-9 &&
         (material.quantity > 0 || !(numeric(material.minQty) > 0))
