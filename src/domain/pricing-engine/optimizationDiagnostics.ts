@@ -10,6 +10,7 @@ import {
 import {
   NPK_UPPER_TOLERANCE,
   SECONDARY_UPPER_TOLERANCE,
+  baseMembership,
   type FormulaOptimizationInput,
 } from './optimizationEngine';
 
@@ -22,7 +23,8 @@ export type OptimizationDiagnosticCode =
   | 'NUTRIENT_SOURCE_MISSING'
   | 'NUTRIENT_CAPACITY_INSUFFICIENT'
   | 'FIXED_NUTRIENT_EXCEEDS_TARGET'
-  | 'COMBINED_CONSTRAINTS';
+  | 'COMBINED_CONSTRAINTS'
+  | 'BASE_LIMITS';
 
 export interface OptimizationDiagnostic {
   code: OptimizationDiagnosticCode;
@@ -161,8 +163,21 @@ const diagnoseIncompatibilities = (
 };
 
 export function diagnoseFormulaInfeasibility(
-  input: FormulaOptimizationInput
+  rawInput: FormulaOptimizationInput
 ): OptimizationDiagnostic[] {
+  // Produto de base: o mínimo/máximo dele vale por tonelada de base; na fórmula,
+  // o limite é o da base (ou 1000 kg).
+  const membership = baseMembership(rawInput.bases);
+  const asFormulaLimits = (materials: RawMaterial[]) =>
+    materials.map((material) => {
+      const base = membership.get(material.id);
+      return base ? { ...material, minQty: 0, maxQty: numeric(base.maxKg) || 1000 } : material;
+    });
+  const input = {
+    ...rawInput,
+    macros: asFormulaLimits(rawInput.macros),
+    micros: asFormulaLimits(rawInput.micros),
+  };
   const selected = [...input.macros, ...input.micros].filter((material) => material.selected);
   if (selected.length === 0) {
     return [
@@ -272,6 +287,17 @@ export function diagnoseFormulaInfeasibility(
       }
     }
   });
+
+  const limitedBases = (rawInput.bases || []).filter(
+    (base) => numeric(base.minKg) > 0 || numeric(base.maxKg) > 0
+  );
+  if (diagnostics.length === 0 && limitedBases.length > 0) {
+    diagnostics.push({
+      code: 'BASE_LIMITS',
+      message:
+        'Confira o mínimo e o máximo da base na fórmula e os limites dos produtos dentro da base: com eles a fórmula não fecha.',
+    });
+  }
 
   if (diagnostics.length === 0) {
     diagnostics.push({

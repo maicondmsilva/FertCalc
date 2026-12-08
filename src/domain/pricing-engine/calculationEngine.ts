@@ -9,7 +9,7 @@ import {
 } from '../../utils/micronutrients';
 import { hasFormulaTarget, parseFormulaTarget } from './formulaEngine';
 import { approximateFormula } from './formulaApproximationEngine';
-import { optimizeFormula, roundFormulaBatch } from './optimizationEngine';
+import { optimizeFormula, roundFormulaBatch, type OptimizationBase } from './optimizationEngine';
 import {
   diagnoseFormulaInfeasibility,
   type OptimizationDiagnostic,
@@ -33,6 +33,18 @@ export interface CalculateTargetFormulaInput {
 export interface CalculateTargetFormulaResult {
   calculation: TargetFormula;
   issue?: CalculationIssue;
+}
+
+/** Bases da fórmula com ao menos um produto, no formato do otimizador. */
+export function getActiveBases(calculation: Pick<TargetFormula, 'bases'>): OptimizationBase[] {
+  return (calculation.bases || [])
+    .map((base) => ({
+      id: base.id,
+      materialIds: [...new Set(base.produtoIds || [])],
+      minKg: Number(base.minKg) || undefined,
+      maxKg: Number(base.maxKg) || undefined,
+    }))
+    .filter((base) => base.materialIds.length > 0);
 }
 
 export function applyFreeCompositionSummary(
@@ -62,12 +74,23 @@ export function calculateTargetFormula({
   microsInGear,
   incompatibilityRules,
 }: CalculateTargetFormulaInput): CalculateTargetFormulaResult {
-  const currentMacros = calculation.macros?.length ? calculation.macros : defaultMacros;
-  const currentMicros = microsInGear
+  const listedMacros = calculation.macros?.length ? calculation.macros : defaultMacros;
+  const listedMicros = microsInGear
     ? calculation.micros?.length
       ? calculation.micros
       : defaultMicros
     : defaultMicros;
+  // Produtos de uma base sempre entram no cálculo (por ela), mesmo desmarcados na lista.
+  const bases = getActiveBases(calculation);
+  const baseMemberIds = new Set(bases.flatMap((base) => base.materialIds));
+  const withBaseMembers = (materials: RawMaterial[]) =>
+    baseMemberIds.size === 0
+      ? materials
+      : materials.map((material) =>
+          baseMemberIds.has(material.id) ? { ...material, selected: true } : material
+        );
+  const currentMacros = withBaseMembers(listedMacros);
+  const currentMicros = withBaseMembers(listedMicros);
 
   if (getCalculationMode(calculation) === 'produtos_livres') {
     const products = (calculation.produtos_livres || []).filter(
@@ -78,7 +101,7 @@ export function calculateTargetFormula({
     }
 
     const unknownProduct = products.find(
-      (item) => ![...currentMacros, ...currentMicros].some(({ id }) => id === item.productId)
+      (item) => ![...listedMacros, ...listedMicros].some(({ id }) => id === item.productId)
     );
     if (unknownProduct) {
       return {
@@ -89,8 +112,8 @@ export function calculateTargetFormula({
 
     const { nextMacros, nextMicros } = applyProdutosLivresToMaterials(
       products,
-      currentMacros,
-      currentMicros
+      listedMacros,
+      listedMicros
     );
     const summary = calculatePricingSummary(nextMacros, nextMicros, calculation.factors);
     return {
@@ -111,7 +134,7 @@ export function calculateTargetFormula({
 
   if (!hasFormulaTarget(calculation.formula)) {
     return {
-      calculation: applyFreeCompositionSummary(calculation, currentMacros, currentMicros),
+      calculation: applyFreeCompositionSummary(calculation, listedMacros, listedMicros),
     };
   }
 
@@ -138,6 +161,7 @@ export function calculateTargetFormula({
     macros: currentMacros,
     micros: currentMicros,
     incompatibilityRules,
+    bases,
   };
   const buildApproximation = () => {
     const approximation = approximateFormula(optimizationInput);

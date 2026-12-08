@@ -455,6 +455,17 @@ export interface ProfitabilityAnalysis {
   analyzedAt: string;
 }
 
+/** Base (pré-mistura) usada dentro de uma fórmula da calculadora de teste. */
+export interface FormulaBase {
+  id: string;
+  nome: string;
+  /** Produtos que podem compor a base (macros e micros da lista). */
+  produtoIds: string[];
+  /** Quantidade mínima e máxima da base na fórmula (kg por tonelada), se informadas. */
+  minKg?: number;
+  maxKg?: number;
+}
+
 export interface TargetFormula {
   id: string;
   savedFormulaId?: string;
@@ -486,6 +497,12 @@ export interface TargetFormula {
   notClosed?: boolean;
   /** Calculadora de teste: batida em kg inteiros (botão "Arredondar batida"). */
   arredondarBatida?: boolean;
+  /**
+   * Calculadora de teste: bases da fórmula (pré-misturas). Os produtos de uma base
+   * só entram na fórmula por ela; a composição da base é calculada junto com a
+   * fórmula, pelo menor custo.
+   */
+  bases?: FormulaBase[];
   /** Resultado do último arredondamento (o que mudou em relação à fórmula com decimais). */
   arredondamento?: {
     status: 'mesmos_produtos' | 'trocou_produtos' | 'nao_fecha';
